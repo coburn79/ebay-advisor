@@ -1,11 +1,18 @@
 const { app, BrowserWindow, ipcMain, session, shell, Menu } = require('electron');
 const path = require('path');
-const https = require('https');
-const Store = require('electron-store');
 
-const store = new Store();
+app.disableHardwareAcceleration();
 
+let store;
 let mainWindow;
+
+function getStore() {
+  if (!store) {
+    const Store = require('electron-store');
+    store = new Store();
+  }
+  return store;
+}
 
 // ─── Window ──────────────────────────────────────────────────────────────────
 
@@ -15,6 +22,7 @@ function createWindow() {
     height: 860,
     minWidth: 900,
     minHeight: 600,
+    show: false,
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 16, y: 16 },
     backgroundColor: '#1a1a2e',
@@ -25,7 +33,16 @@ function createWindow() {
     }
   });
 
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show();
+    mainWindow.focus();
+  });
+
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+  mainWindow.webContents.on('did-fail-load', (event, code, desc) => {
+    console.error('Page load failed:', code, desc);
+  });
 
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: 'appMenu' },
@@ -48,10 +65,10 @@ app.on('window-all-closed', () => {
 
 // ─── Settings ────────────────────────────────────────────────────────────────
 
-ipcMain.handle('get-settings', () => store.store);
+ipcMain.handle('get-settings', () => getStore().store);
 
 ipcMain.handle('save-settings', (_, settings) => {
-  Object.entries(settings).forEach(([k, v]) => store.set(k, v));
+  Object.entries(settings).forEach(([k, v]) => getStore().set(k, v));
   return true;
 });
 
@@ -265,7 +282,7 @@ ipcMain.handle('fetch-item-details', async (_, itemId) => {
 // ─── Claude AI ───────────────────────────────────────────────────────────────
 
 ipcMain.handle('analyze-item', async (_, { item, details, messages, userMessage }) => {
-  const apiKey = store.get('claudeApiKey');
+  const apiKey = getStore().get('claudeApiKey');
   if (!apiKey) return { error: 'no_api_key' };
 
   let Anthropic;

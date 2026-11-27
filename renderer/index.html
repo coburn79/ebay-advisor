@@ -4,9 +4,9 @@
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>eBay Advisor</title>
-<script src="https://unpkg.com/react@18/umd/react.development.js"></script>
-<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
-<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="lib/react.js"></script>
+<script src="lib/react-dom.js"></script>
+<script src="lib/babel.min.js"></script>
 <style>
   *{box-sizing:border-box;margin:0;padding:0;}
   :root{
@@ -83,7 +83,7 @@ function SetupScreen({ onSave }) {
             onChange={e => setKey(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && save()}
             placeholder="sk-ant-..."
-            style={{width:'100%',padding:'10px 14px',background:'var(--surface3)',border:'1px solid var(--border)',borderRadius:var(--radius-sm),color:'var(--text)',fontSize:14}}
+            style={{width:'100%',padding:'10px 14px',background:'var(--surface3)',border:'1px solid var(--border)',borderRadius:6,color:'var(--text)',fontSize:14}}
           />
           <p style={{marginTop:8,fontSize:12,color:'var(--text2)'}}>
             Get your key at <a href="#" onClick={()=>api.openUrl('https://console.anthropic.com')} style={{color:'var(--accent)'}}>console.anthropic.com</a>. Stored locally, never shared.
