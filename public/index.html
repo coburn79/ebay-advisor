@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>eBay Advisor</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+:root{
+  --bg:#f5f5f7;--surface:#ffffff;--border:#d2d2d7;
+  --text:#1d1d1f;--text2:#6e6e73;--text3:#aeaeb2;
+  --accent:#E63326;--accent2:#0071c5;
+  --green:#30c05a;--orange:#ff9500;--red:#E63326;
+  --radius:12px;--radius-sm:8px;
+}
+body{font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif;
+  background:var(--bg);color:var(--text);font-size:14px;min-height:100vh;}
+button{cursor:pointer;border:none;outline:none;font-family:inherit;transition:all .15s;}
+input,textarea{font-family:inherit;outline:none;}
+.btn{padding:8px 18px;border-radius:var(--radius-sm);font-size:14px;font-weight:500;}
+.btn-primary{background:var(--accent);color:#fff;}
+.btn-primary:hover{background:#c5261a;}
+.btn-primary:disabled{opacity:.4;cursor:default;}
+.btn-secondary{background:var(--surface);color:var(--text);border:1px solid var(--border);}
+.btn-secondary:hover{background:#f0f0f0;}
+.btn-blue{background:var(--accent2);color:#fff;}
+.btn-blue:hover{background:#005fa3;}
+.btn-green{background:var(--green);color:#fff;}
+.spinner{display:inline-block;width:18px;height:18px;border:2px solid rgba(0,0,0,.15);
+  border-top-color:var(--accent);border-radius:50%;animation:spin .7s linear infinite;vertical-align:middle;}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes fadeIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.fade-in{animation:fadeIn .3s ease-out;}
+.card{background:var(--surface);border-radius:var(--radius);border:1px solid var(--border);padding:24px;}
+.badge{display:inline-flex;align-items:center;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600;}
+.badge-green{background:rgba(48,192,90,.12);color:#1a9940;}
+.badge-orange{background:rgba(255,149,0,.12);color:#9a5c00;}
+.badge-blue{background:rgba(0,113,197,.1);color:var(--accent2);}
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script>
+// ─── State ────────────────────────────────────────────────────────────────────
+const state = {
+  screen: 'loading',   // loading | login | listings | item
+  listings: [],
+  currentIndex: 0,
+  itemDetails: null,
+  loadingDetails: false,
+  error: '',
+  copied: false,
+};
+
+function setState(partial) {
+  Object.assign(state, partial);
+  render();
+}
+
+// ─── API ──────────────────────────────────────────────────────────────────────
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  return r.json();
+}
+
+// ─── Render ───────────────────────────────────────────────────────────────────
+function render() {
+  const app = document.getElementById('app');
+  if (state.screen === 'loading') app.innerHTML = renderLoading();
+  else if (state.screen === 'login') app.innerHTML = renderLogin();
+  else if (state.screen === 'listings') app.innerHTML = renderListings();
+  else if (state.screen === 'item') app.innerHTML = renderItem();
+  attachEvents();
+}
+
+function renderLoading() {
+  return `<div style="display:flex;align-items:center;justify-content:center;height:100vh;flex-direction:column;gap:16px;">
+    <div class="spinner" style="width:32px;height:32px;border-width:3px;border-top-color:var(--accent2);"></div>
+    <p style="color:var(--text2);">Checking eBay connection...</p>
+  </div>`;
+}
+
+function renderLogin() {
+  return `<div style="display:flex;align-items:center;justify-content:center;height:100vh;">
+    <div class="card fade-in" style="max-width:440px;width:100%;text-align:center;padding:40px;">
+      <div style="font-size:52px;margin-bottom:16px;">🏷️</div>
+      <h1 style="font-size:24px;font-weight:700;margin-bottom:8px;">eBay Advisor</h1>
+      <p style="color:var(--text2);line-height:1.6;margin-bottom:28px;">
+        Sign in to your eBay account to get started. Your session is saved locally — you only need to do this once.
+      </p>
+      ${state.error ? `<div style="padding:12px;background:#fff0f0;border:1px solid #ffd0d0;border-radius:8px;color:var(--red);margin-bottom:16px;font-size:13px;">${state.error}</div>` : ''}
+      <button class="btn btn-blue" id="btn-login" style="width:100%;padding:14px;font-size:15px;">
+        🔓 Sign in to eBay
+      </button>
+      <button class="btn btn-secondary" id="btn-check" style="width:100%;padding:12px;margin-top:10px;">
+        ✓ I've logged in — check connection
+      </button>
+    </div>
+  </div>`;
+}
+
+function renderListings() {
+  const items = state.listings;
+  const total = items.length;
+  const done = items.filter(i => i._reviewed).length;
+
+  return `<div style="max-width:900px;margin:0 auto;padding:32px 24px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;">
+      <div>
+        <h1 style="font-size:22px;font-weight:700;">🏷️ eBay Advisor</h1>
+        <p style="color:var(--text2);margin-top:4px;">${total} active listing${total!==1?'s':''} · ${done} reviewed</p>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-secondary" id="btn-refresh">↻ Refresh</button>
+        <button class="btn btn-secondary" id="btn-logout" style="color:var(--text2);">Sign out</button>
+      </div>
+    </div>
+
+    <div style="height:6px;background:var(--border);border-radius:3px;margin-bottom:28px;">
+      <div style="height:100%;background:var(--green);border-radius:3px;width:${total?done/total*100:0}%;transition:width .4s;"></div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px;">
+      ${items.map((item, i) => `
+        <div class="card item-card" data-index="${i}" style="cursor:pointer;transition:box-shadow .15s;padding:16px;${item._reviewed?'opacity:.7;border-color:var(--green);':''}"
+             onmouseenter="this.style.boxShadow='0 4px 20px rgba(0,0,0,.1)'"
+             onmouseleave="this.style.boxShadow=''">
+          <div style="display:flex;gap:12px;align-items:flex-start;">
+            ${item.imageUrl
+              ? `<img src="${item.imageUrl}" style="width:60px;height:60px;object-fit:cover;border-radius:8px;flex-shrink:0;" onerror="this.style.display='none'">`
+              : `<div style="width:60px;height:60px;border-radius:8px;background:var(--bg);display:flex;align-items:center;justify-content:center;font-size:24px;flex-shrink:0;">📦</div>`
+            }
+            <div style="flex:1;min-width:0;">
+              <p style="font-weight:500;font-size:13px;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${item.title}</p>
+              <p style="font-weight:700;color:var(--accent);margin-top:4px;">${item.price || '—'}</p>
+              <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+                ${item.views ? `<span style="font-size:11px;color:var(--text2);">👁 ${item.views}</span>` : ''}
+                ${item.watchers ? `<span style="font-size:11px;color:var(--text2);">⭐ ${item.watchers}</span>` : ''}
+                ${item._reviewed ? '<span class="badge badge-green" style="font-size:10px;">✓ Done</span>' : ''}
+              </div>
+            </div>
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  </div>`;
+}
+
+function renderItem() {
+  const item = state.listings[state.currentIndex];
+  const det = state.itemDetails;
+  const total = state.listings.length;
+  const idx = state.currentIndex;
+
+  const specsHtml = det && det.specs && Object.keys(det.specs).length > 0
+    ? `<div style="margin-top:16px;"><h3 style="font-weight:600;margin-bottom:10px;font-size:14px;">Item Specifics</h3>
+       <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+         ${Object.entries(det.specs).slice(0,20).map(([k,v]) => `
+           <div style="font-size:12px;color:var(--text2);">${k}</div>
+           <div style="font-size:12px;font-weight:500;">${v}</div>
+         `).join('')}
+       </div></div>`
+    : '';
+
+  const photosHtml = det && det.photos && det.photos.length > 0
+    ? `<div style="margin-top:16px;"><h3 style="font-weight:600;margin-bottom:10px;font-size:14px;">Photos (${det.photos.length})</h3>
+       <div style="display:flex;gap:8px;flex-wrap:wrap;">
+         ${det.photos.map(src => `<img src="${src}" style="width:80px;height:80px;object-fit:cover;border-radius:6px;border:1px solid var(--border);" onerror="this.style.display='none'">`).join('')}
+       </div></div>`
+    : '';
+
+  const claudeText = formatForClaude(item, det);
+
+  return `<div style="max-width:860px;margin:0 auto;padding:24px;">
+
+    <!-- Nav bar -->
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;">
+      <button class="btn btn-secondary" id="btn-back">← All Listings</button>
+      <span style="color:var(--text2);font-size:13px;">Item ${idx+1} of ${total}</span>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-secondary" id="btn-prev" ${idx===0?'disabled':''}>← Prev</button>
+        <button class="btn btn-secondary" id="btn-next" ${idx===total-1?'disabled':''}>Next →</button>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 340px;gap:20px;">
+
+      <!-- Left: listing details -->
+      <div>
+        <div class="card fade-in" style="padding:24px;">
+          <!-- Title & price -->
+          <div style="display:flex;gap:16px;margin-bottom:20px;align-items:flex-start;">
+            ${item.imageUrl ? `<img src="${item.imageUrl}" style="width:80px;height:80px;object-fit:cover;border-radius:10px;flex-shrink:0;" onerror="this.style.display='none'">` : ''}
+            <div>
+              <h2 style="font-size:17px;font-weight:600;line-height:1.4;margin-bottom:8px;">${item.title}</h2>
+              <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+                <span style="font-size:20px;font-weight:700;color:var(--accent);">${item.price || (det?.price || '—')}</span>
+                ${det?.condition ? `<span class="badge badge-blue">${det.condition}</span>` : ''}
+                ${det?.category ? `<span style="font-size:12px;color:var(--text2);">📁 ${det.category}</span>` : ''}
+              </div>
+              <div style="display:flex;gap:16px;margin-top:8px;">
+                ${item.views ? `<span style="font-size:12px;color:var(--text2);">👁 ${item.views} views</span>` : ''}
+                ${item.watchers||det?.watchers ? `<span style="font-size:12px;color:var(--text2);">⭐ ${item.watchers||det.watchers} watching</span>` : ''}
+                ${det?.shipping ? `<span style="font-size:12px;color:var(--text2);">📦 ${det.shipping}</span>` : ''}
+              </div>
+            </div>
+          </div>
+
+          <!-- Loading state -->
+          ${state.loadingDetails ? `<div style="text-align:center;padding:20px;color:var(--text2);">
+            <div class="spinner" style="border-top-color:var(--accent2);"></div>
+            <p style="margin-top:8px;font-size:13px;">Loading listing details...</p>
+          </div>` : ''}
+
+          ${!state.loadingDetails && det ? `
+            ${det.description ? `
+              <div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border);">
+                <h3 style="font-weight:600;margin-bottom:8px;font-size:14px;">Description</h3>
+                <p style="font-size:13px;color:var(--text2);line-height:1.6;white-space:pre-wrap;">${det.description.substring(0,800)}${det.description.length>800?'…':''}</p>
+              </div>` : ''}
+            ${photosHtml}
+            ${specsHtml}
+          ` : ''}
+
+          <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border);display:flex;gap:10px;">
+            <a href="${item.url}" target="_blank" class="btn btn-secondary" style="font-size:13px;text-decoration:none;">
+              View on eBay ↗
+            </a>
+            <button class="btn btn-secondary" id="btn-mark" style="font-size:13px;">
+              ${item._reviewed ? '✓ Reviewed' : '☐ Mark as Reviewed'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Claude panel -->
+      <div>
+        <div class="card" style="padding:20px;position:sticky;top:24px;">
+          <h3 style="font-weight:600;margin-bottom:4px;font-size:15px;">💬 Discuss with Claude</h3>
+          <p style="font-size:12px;color:var(--text2);margin-bottom:16px;line-height:1.5;">
+            Copy the listing details below, then paste into your Claude chat to get advice on this item.
+          </p>
+          <button class="btn btn-primary" id="btn-copy" style="width:100%;padding:12px;font-size:14px;">
+            ${state.copied ? '✓ Copied!' : '📋 Copy Listing Details'}
+          </button>
+          <textarea id="claude-text" readonly style="
+            width:100%;height:220px;margin-top:12px;
+            background:var(--bg);border:1px solid var(--border);
+            border-radius:var(--radius-sm);padding:10px;
+            font-size:11px;color:var(--text2);resize:none;line-height:1.5;
+          ">${claudeText}</textarea>
+          <p style="font-size:11px;color:var(--text3);margin-top:8px;line-height:1.5;">
+            After copying, go to your Claude chat and paste. I'll analyse the listing and suggest improvements.
+          </p>
+        </div>
+      </div>
+
+    </div>
+  </div>`;
+}
+
+// ─── Format for Claude ────────────────────────────────────────────────────────
+function formatForClaude(item, det) {
+  const lines = [
+    `Please analyse this eBay listing and advise what I should change to get it to sell:`,
+    ``,
+    `TITLE: ${item.title}`,
+    `PRICE: ${item.price || det?.price || 'Unknown'}`,
+    `VIEWS: ${item.views || 'Unknown'}`,
+    `WATCHERS: ${item.watchers || det?.watchers || 'Unknown'}`,
+    `CONDITION: ${det?.condition || 'Unknown'}`,
+    `CATEGORY: ${det?.category || 'Unknown'}`,
+    `SHIPPING: ${det?.shipping || 'Unknown'}`,
+    `PHOTOS: ${det?.photos?.length || 'Unknown'}`,
+    `URL: ${item.url}`,
+  ];
+
+  if (det?.specs && Object.keys(det.specs).length > 0) {
+    lines.push(``, `ITEM SPECIFICS:`);
+    Object.entries(det.specs).slice(0, 15).forEach(([k, v]) => lines.push(`  ${k}: ${v}`));
+  }
+
+  if (det?.description) {
+    lines.push(``, `DESCRIPTION (excerpt):`, det.description.substring(0, 600));
+  }
+
+  return lines.join('\n');
+}
+
+// ─── Events ───────────────────────────────────────────────────────────────────
+function attachEvents() {
+  document.getElementById('btn-login')?.addEventListener('click', async () => {
+    setState({ error: '' });
+    await api('/api/open-login', { method: 'POST' });
+    alert('A Chrome window has opened for eBay login.\nSign in, then click "I\'ve logged in" below.');
+  });
+
+  document.getElementById('btn-check')?.addEventListener('click', async () => {
+    setState({ screen: 'loading' });
+    const status = await api('/api/status');
+    if (status.loggedIn) {
+      loadListings();
+    } else {
+      setState({ screen: 'login', error: 'Not logged in yet — please sign in and try again.' });
+    }
+  });
+
+  document.getElementById('btn-refresh')?.addEventListener('click', loadListings);
+
+  document.getElementById('btn-logout')?.addEventListener('click', async () => {
+    if (confirm('Sign out of eBay? You\'ll need to log in again next time.')) {
+      await api('/api/logout', { method: 'POST' });
+      setState({ screen: 'login', listings: [], error: '' });
+    }
+  });
+
+  document.querySelectorAll('.item-card').forEach(card => {
+    card.addEventListener('click', () => {
+      const i = parseInt(card.dataset.index);
+      openItem(i);
+    });
+  });
+
+  document.getElementById('btn-back')?.addEventListener('click', () => setState({ screen: 'listings', itemDetails: null }));
+  document.getElementById('btn-prev')?.addEventListener('click', () => openItem(state.currentIndex - 1));
+  document.getElementById('btn-next')?.addEventListener('click', () => openItem(state.currentIndex + 1));
+
+  document.getElementById('btn-mark')?.addEventListener('click', () => {
+    const items = [...state.listings];
+    items[state.currentIndex]._reviewed = !items[state.currentIndex]._reviewed;
+    setState({ listings: items });
+  });
+
+  document.getElementById('btn-copy')?.addEventListener('click', () => {
+    const text = document.getElementById('claude-text').value;
+    navigator.clipboard.writeText(text).then(() => {
+      setState({ copied: true });
+      setTimeout(() => setState({ copied: false }), 2500);
+    });
+  });
+}
+
+async function loadListings() {
+  setState({ screen: 'loading' });
+  const result = await api('/api/listings');
+  if (result.error === 'not_logged_in') {
+    setState({ screen: 'login' });
+  } else if (result.error) {
+    setState({ screen: 'login', error: `Could not load listings: ${result.error}` });
+  } else if (Array.isArray(result) && result.length > 0) {
+    setState({ screen: 'listings', listings: result.map(i => ({...i, _reviewed: false})) });
+  } else {
+    setState({ screen: 'login', error: 'No active listings found. Make sure you have active listings on eBay.' });
+  }
+}
+
+async function openItem(index) {
+  setState({ screen: 'item', currentIndex: index, itemDetails: null, loadingDetails: true, copied: false });
+  const item = state.listings[index];
+  if (item.id) {
+    const details = await api(`/api/item/${item.id}`);
+    setState({ itemDetails: details.error ? null : details, loadingDetails: false });
+  } else {
+    setState({ loadingDetails: false });
+  }
+}
+
+// ─── Boot ─────────────────────────────────────────────────────────────────────
+(async () => {
+  const status = await api('/api/status').catch(() => ({ loggedIn: false }));
+  if (status.loggedIn) {
+    await loadListings();
+  } else {
+    setState({ screen: 'login' });
+  }
+})();
+
+render();
+</script>
+</body>
+</html>

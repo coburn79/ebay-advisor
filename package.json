@@ -1,50 +1,13 @@
 {
   "name": "ebay-advisor",
-  "version": "1.0.0",
-  "description": "AI-powered eBay listing advisor for Mac",
-  "main": "main.js",
+  "version": "2.0.0",
+  "description": "eBay listing advisor — runs as local server, opens in Chrome",
+  "main": "server.js",
   "scripts": {
-    "start": "electron .",
-    "build": "electron-builder --mac",
-    "postinstall": "electron-builder install-app-deps"
+    "start": "node server.js"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.37.0",
-    "electron-store": "^7.0.3"
-  },
-  "devDependencies": {
-    "electron": "^33.4.11",
-    "electron-builder": "^25.1.8"
-  },
-  "build": {
-    "appId": "com.jamescoburn.ebay-advisor",
-    "productName": "eBay Advisor",
-    "copyright": "Copyright © 2026",
-    "mac": {
-      "category": "public.app-category.business",
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        }
-      ],
-      "icon": "assets/icon.icns"
-    },
-    "dmg": {
-      "title": "eBay Advisor"
-    },
-    "files": [
-      "main.js",
-      "preload.js",
-      "renderer/**/*",
-      "assets/**/*",
-      "node_modules/**/*"
-    ]
-  },
-  "allowScripts": {
-    "electron@33.4.11": true
+    "express": "^4.21.0",
+    "puppeteer-core": "^23.0.0"
   }
 }
