@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>eBay Advisor</title>
+<script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;}
+  :root{
+    --bg:#0f0f1a;--surface:#1a1a2e;--surface2:#16213e;--surface3:#0d1b2a;
+    --border:#2a2a4a;--border2:#1e1e3a;
+    --accent:#e63946;--accent2:#f4a261;
+    --text:#e8e8f0;--text2:#9090b0;--text3:#6060808;
+    --ebay-blue:#3665f3;--ebay-yellow:#f5af02;
+    --green:#2ecc71;--orange:#f39c12;--red:#e74c3c;
+    --radius:10px;--radius-sm:6px;
+  }
+  html,body,#root{height:100%;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;font-size:14px;overflow:hidden;}
+  ::-webkit-scrollbar{width:6px;height:6px;}
+  ::-webkit-scrollbar-track{background:transparent;}
+  ::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px;}
+  button{cursor:pointer;border:none;outline:none;font-family:inherit;transition:all .15s;}
+  input,textarea{font-family:inherit;outline:none;}
+  .btn{padding:8px 16px;border-radius:var(--radius-sm);font-size:13px;font-weight:500;transition:all .15s;}
+  .btn-primary{background:var(--accent);color:#fff;}
+  .btn-primary:hover{background:#c0303b;}
+  .btn-secondary{background:var(--surface2);color:var(--text);border:1px solid var(--border);}
+  .btn-secondary:hover{background:var(--surface3);border-color:var(--accent);}
+  .btn-ebay{background:var(--ebay-blue);color:#fff;}
+  .btn-ebay:hover{background:#2d55d4;}
+  .btn-sm{padding:5px 12px;font-size:12px;border-radius:var(--radius-sm);}
+  .btn-ghost{background:transparent;color:var(--text2);}
+  .btn-ghost:hover{color:var(--text);background:rgba(255,255,255,.05);}
+  .badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;}
+  .badge-green{background:rgba(46,204,113,.15);color:var(--green);}
+  .badge-orange{background:rgba(243,156,18,.15);color:var(--orange);}
+  .badge-red{background:rgba(231,76,60,.15);color:var(--red);}
+  .badge-blue{background:rgba(54,101,243,.15);color:var(--ebay-blue);}
+  .spinner{display:inline-block;width:16px;height:16px;border:2px solid rgba(255,255,255,.2);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite;}
+  .spinner-lg{width:32px;height:32px;border-width:3px;}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}
+  .fade-in{animation:fadeIn .3s ease-out;}
+  .dot-pulse{animation:pulse 1.5s ease-in-out infinite;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+const api = window.electronAPI;
+
+// ─── Setup Screen ─────────────────────────────────────────────────────────────
+function SetupScreen({ onSave }) {
+  const [key, setKey] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    if (!key.trim()) return;
+    setSaving(true);
+    await api.saveSettings({ claudeApiKey: key.trim() });
+    onSave(key.trim());
+  }
+
+  return (
+    <div style={{display:'flex',alignItems:'center',justifyContent:'center',height:'100vh',background:'var(--bg)'}}>
+      <div className="fade-in" style={{width:460,padding:40,background:'var(--surface)',borderRadius:16,border:'1px solid var(--border)'}}>
+        <div style={{textAlign:'center',marginBottom:32}}>
+          <div style={{fontSize:48,marginBottom:12}}>🏷️</div>
+          <h1 style={{fontSize:24,fontWeight:700,marginBottom:8}}>eBay Advisor</h1>
+          <p style={{color:'var(--text2)',lineHeight:1.5}}>AI-powered analysis of your active eBay listings.<br/>Get specific advice to improve each item and sell faster.</p>
+        </div>
+        <div style={{marginBottom:24}}>
+          <label style={{display:'block',fontWeight:600,marginBottom:8,fontSize:13}}>Anthropic API Key</label>
+          <input
+            type="password"
+            value={key}
+            onChange={e => setKey(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && save()}
+            placeholder="sk-ant-..."
+            style={{width:'100%',padding:'10px 14px',background:'var(--surface3)',border:'1px solid var(--border)',borderRadius:var(--radius-sm),color:'var(--text)',fontSize:14}}
+          />
+          <p style={{marginTop:8,fontSize:12,color:'var(--text2)'}}>
+            Get your key at <a href="#" onClick={()=>api.openUrl('https://console.anthropic.com')} style={{color:'var(--accent)'}}>console.anthropic.com</a>. Stored locally, never shared.
+          </p>
+        </div>
+        <button className="btn btn-primary" style={{width:'100%',padding:'12px'}} onClick={save} disabled={!key.trim()}>
+          {saving ? <span className="spinner" style={{borderTopColor:'#fff'}}/> : 'Get Started →'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ─── eBay Connect Screen ──────────────────────────────────────────────────────
+function EbayConnectScreen({ onConnected }) {
+  const [connecting, setConnecting] = useState(false);
+  const [checking, setChecking] = useState(false);
+
+  function openLogin() {
+    setConnecting(true);
+    api.openEbayLogin();
+  }
+
+  useEffect(() => {
+    api.onEbayLoginClosed(async () => {
+      setChecking(true);
+      await new Promise(r => setTimeout(r, 1000));
+      const loggedIn = await api.checkEbayLogin();
+      setChecking(false);
+      setConnecting(false);
+      if (loggedIn) onConnected();
+    });
+  }, []);
+
+  return (
+    <div style={{display:'flex',alignItems:'center',justifyContent:'center',height:'100vh',background:'var(--bg)'}}>
+      <div className="fade-in" style={{width:460,padding:40,background:'var(--surface)',borderRadius:16,border:'1px solid var(--border)',textAlign:'center'}}>
+        <div style={{fontSize:48,marginBottom:16}}>🔑</div>
+        <h2 style={{fontSize:20,fontWeight:700,marginBottom:12}}>Connect to eBay</h2>
+        <p style={{color:'var(--text2)',lineHeight:1.6,marginBottom:28}}>
+          Sign in to your eBay seller account so we can fetch your active listings. Your login is stored securely in a dedicated browser session.
+        </p>
+        {checking ? (
+          <div style={{display:'flex',flexDirection:'column',alignItems:'center',gap:12}}>
+            <div className="spinner spinner-lg" style={{borderTopColor:'var(--ebay-blue)'}}/>
+            <p style={{color:'var(--text2)'}}>Verifying login...</p>
+          </div>
+        ) : (
+          <button className="btn btn-ebay" style={{padding:'12px 32px',fontSize:15}} onClick={openLogin} disabled={connecting}>
+            {connecting ? '⏳ Waiting for login...' : '🔓 Sign in to eBay'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── Loading Listings ─────────────────────────────────────────────────────────
+function LoadingScreen({ message }) {
+  return (
+    <div style={{display:'flex',alignItems:'center',justifyContent:'center',height:'100vh',background:'var(--bg)'}}>
+      <div style={{textAlign:'center'}}>
+        <div className="spinner spinner-lg" style={{borderTopColor:'var(--accent)',margin:'0 auto 16px'}}/>
+        <p style={{color:'var(--text2)'}}>{message || 'Loading...'}</p>
+      </div>
+    </div>
+  );
+}
+
+// ─── Item List Panel ──────────────────────────────────────────────────────────
+function ItemListPanel({ items, selectedId, analyzed, onSelect, onRefresh, refreshing, onLogout }) {
+  const [filter, setFilter] = useState('all');
+
+  const filtered = items.filter(it => {
+    if (filter === 'reviewed') return analyzed[it.id];
+    if (filter === 'pending') return !analyzed[it.id];
+    return true;
+  });
+
+  const reviewedCount = Object.keys(analyzed).length;
+
+  return (
+    <div style={{width:300,minWidth:300,background:'var(--surface)',borderRight:'1px solid var(--border)',display:'flex',flexDirection:'column',height:'100vh'}}>
+      {/* Header */}
+      <div style={{padding:'28px 16px 12px',WebkitAppRegion:'drag'}}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:4}}>
+          <h1 style={{fontSize:18,fontWeight:700,WebkitAppRegion:'no-drag'}}>🏷️ eBay Advisor</h1>
+          <div style={{display:'flex',gap:6,WebkitAppRegion:'no-drag'}}>
+            <button className="btn btn-ghost btn-sm" onClick={onRefresh} disabled={refreshing} title="Refresh listings">
+              <span style={refreshing?{display:'inline-block',animation:'spin .7s linear infinite'}:{}}>↻</span>
+            </button>
+            <button className="btn btn-ghost btn-sm" onClick={onLogout} title="Logout from eBay" style={{fontSize:16}}>⚙</button>
+          </div>
+        </div>
+        <p style={{color:'var(--text2)',fontSize:12}}>{items.length} active listing{items.length!==1?'s':''} · {reviewedCount} reviewed</p>
+      </div>
+
+      {/* Progress bar */}
+      <div style={{margin:'0 16px 12px',height:4,background:'var(--border)',borderRadius:2}}>
+        <div style={{height:'100%',background:'var(--accent)',borderRadius:2,width:`${items.length?reviewedCount/items.length*100:0}%`,transition:'width .3s'}}/>
+      </div>
+
+      {/* Filter tabs */}
+      <div style={{display:'flex',padding:'0 16px',gap:4,marginBottom:8}}>
+        {['all','pending','reviewed'].map(f => (
+          <button key={f} onClick={()=>setFilter(f)} style={{
+            flex:1,padding:'5px 4px',borderRadius:6,fontSize:12,fontWeight:500,
+            background:filter===f?'var(--accent)':'transparent',
+            color:filter===f?'#fff':'var(--text2)',
+            border:filter===f?'none':'1px solid transparent'
+          }}>
+            {f.charAt(0).toUpperCase()+f.slice(1)}
+          </button>
+        ))}
+      </div>
+
+      {/* Item list */}
+      <div style={{flex:1,overflowY:'auto',padding:'0 8px 8px'}}>
+        {filtered.length === 0 ? (
+          <p style={{textAlign:'center',color:'var(--text2)',padding:24,fontSize:13}}>
+            {filter==='pending'?'All items reviewed! 🎉':'No items found.'}
+          </p>
+        ) : filtered.map((item, i) => (
+          <ItemRow key={item.id} item={item} isSelected={selectedId===item.id}
+            isAnalyzed={!!analyzed[item.id]} index={i+1}
+            onClick={()=>onSelect(item)} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ItemRow({ item, isSelected, isAnalyzed, index, onClick }) {
+  return (
+    <div onClick={onClick} style={{
+      padding:'10px 10px',borderRadius:8,marginBottom:4,cursor:'pointer',
+      background:isSelected?'var(--surface2)':'transparent',
+      border:`1px solid ${isSelected?'var(--accent)':'transparent'}`,
+      transition:'all .15s'
+    }}>
+      <div style={{display:'flex',alignItems:'flex-start',gap:10}}>
+        {item.imageUrl ? (
+          <img src={item.imageUrl} style={{width:44,height:44,objectFit:'cover',borderRadius:6,flexShrink:0,background:'var(--surface3)'}} />
+        ) : (
+          <div style={{width:44,height:44,borderRadius:6,background:'var(--surface3)',display:'flex',alignItems:'center',justifyContent:'center',fontSize:20,flexShrink:0}}>📦</div>
+        )}
+        <div style={{flex:1,minWidth:0}}>
+          <p style={{fontSize:12,fontWeight:500,lineHeight:1.4,
+            overflow:'hidden',display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical',
+            color:isSelected?'var(--text)':'var(--text)'}}>{item.title}</p>
+          <div style={{display:'flex',alignItems:'center',gap:6,marginTop:4}}>
+            <span style={{fontSize:12,fontWeight:600,color:'var(--accent2)'}}>{item.price}</span>
+            {isAnalyzed && <span className="badge badge-green" style={{fontSize:10}}>✓</span>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Analysis Panel ───────────────────────────────────────────────────────────
+function AnalysisPanel({ item, onNext, onPrev, hasPrev, hasNext, onMarkDone, isDone }) {
+  const [messages, setMessages] = useState([]);
+  const [details, setDetails] = useState(null);
+  const [loadingDetails, setLoadingDetails] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [input, setInput] = useState('');
+  const [error, setError] = useState('');
+  const chatEndRef = useRef(null);
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    setMessages([]);
+    setDetails(null);
+    setError('');
+    loadAndAnalyze();
+  }, [item?.id]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  async function loadAndAnalyze() {
+    if (!item) return;
+    setLoadingDetails(true);
+
+    const det = await api.fetchItemDetails(item.id);
+    setDetails(det);
+    setLoadingDetails(false);
+
+    // Start analysis automatically
+    setAnalyzing(true);
+    const response = await api.analyzeItem({ item, details: det, messages: [], userMessage: null });
+    setAnalyzing(false);
+
+    if (response.error) {
+      setError(response.error);
+    } else {
+      setMessages([{ role: 'assistant', content: response.content, id: Date.now() }]);
+    }
+  }
+
+  async function sendMessage() {
+    const text = input.trim();
+    if (!text || analyzing) return;
+    setInput('');
+
+    const userMsg = { role: 'user', content: text, id: Date.now() };
+    const newMessages = [...messages, userMsg];
+    setMessages(newMessages);
+
+    setAnalyzing(true);
+    const response = await api.analyzeItem({ item, details, messages: newMessages, userMessage: text });
+    setAnalyzing(false);
+
+    if (response.error) {
+      setError(response.error);
+    } else {
+      setMessages(prev => [...prev, { role: 'assistant', content: response.content, id: Date.now()+1 }]);
+    }
+    inputRef.current?.focus();
+  }
+
+  if (!item) {
+    return (
+      <div style={{flex:1,display:'flex',alignItems:'center',justifyContent:'center',flexDirection:'column',gap:16,color:'var(--text2)'}}>
+        <span style={{fontSize:48}}>👈</span>
+        <p>Select a listing from the sidebar to get started</p>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{flex:1,display:'flex',flexDirection:'column',height:'100vh',overflow:'hidden'}}>
+      {/* Item header */}
+      <div style={{padding:'28px 24px 16px',background:'var(--surface)',borderBottom:'1px solid var(--border)',WebkitAppRegion:'drag'}}>
+        <div style={{display:'flex',alignItems:'flex-start',gap:16,WebkitAppRegion:'no-drag'}}>
+          {item.imageUrl && (
+            <img src={item.imageUrl} style={{width:60,height:60,objectFit:'cover',borderRadius:8,flexShrink:0}} />
+          )}
+          <div style={{flex:1,minWidth:0}}>
+            <h2 style={{fontSize:16,fontWeight:600,lineHeight:1.4,marginBottom:4}}>{item.title}</h2>
+            <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}>
+              <span style={{fontWeight:700,fontSize:16,color:'var(--accent2)'}}>{item.price}</span>
+              {item.views && <span style={{fontSize:12,color:'var(--text2)'}}>👁 {item.views}</span>}
+              {item.watchers && <span style={{fontSize:12,color:'var(--text2)'}}>⭐ {item.watchers}</span>}
+              {details?.condition && <span className="badge badge-blue" style={{fontSize:11}}>{details.condition}</span>}
+              {details?.category && <span style={{fontSize:11,color:'var(--text2)'}}>📁 {details.category}</span>}
+              {loadingDetails && <span style={{fontSize:11,color:'var(--text2)'}}>Loading details...</span>}
+            </div>
+          </div>
+          <div style={{display:'flex',gap:8,flexShrink:0}}>
+            <button className="btn btn-secondary btn-sm" onClick={()=>api.openUrl(item.url)}>View on eBay ↗</button>
+            <button
+              className={`btn btn-sm ${isDone?'btn-secondary':'btn-primary'}`}
+              onClick={onMarkDone}
+            >
+              {isDone ? '✓ Done' : 'Mark Done'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Chat area */}
+      <div style={{flex:1,overflowY:'auto',padding:'20px 24px'}}>
+        {error && (
+          <div className="fade-in" style={{padding:16,background:'rgba(231,76,60,.1)',border:'1px solid rgba(231,76,60,.3)',borderRadius:8,color:'var(--red)',marginBottom:16}}>
+            <strong>Error:</strong> {error}
+            {error.includes('no_api_key') && <span> — Add your Claude API key in settings.</span>}
+          </div>
+        )}
+
+        {messages.map(msg => (
+          <ChatMessage key={msg.id} message={msg} />
+        ))}
+
+        {(analyzing || (messages.length === 0 && !error)) && (
+          <div className="fade-in" style={{display:'flex',gap:12,marginBottom:16}}>
+            <div style={{width:32,height:32,borderRadius:16,background:'var(--accent)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0,fontSize:14}}>🤖</div>
+            <div style={{padding:'12px 16px',background:'var(--surface)',borderRadius:'4px 12px 12px 12px',border:'1px solid var(--border)'}}>
+              <div style={{display:'flex',gap:4,alignItems:'center',padding:'4px 0'}}>
+                {[0,1,2].map(i => (
+                  <div key={i} className="dot-pulse" style={{width:6,height:6,borderRadius:3,background:'var(--text2)',animationDelay:`${i*0.2}s`}}/>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div ref={chatEndRef}/>
+      </div>
+
+      {/* Quick prompts */}
+      {messages.length > 0 && !analyzing && (
+        <div style={{padding:'0 24px 8px',display:'flex',gap:6,flexWrap:'wrap'}}>
+          {['What about the photos?','How should I price this?','Improve the title for me','What item specifics am I missing?','How does this compare to sold listings?'].map(q => (
+            <button key={q} onClick={()=>{setInput(q);setTimeout(()=>sendMessage(),0)}} style={{
+              padding:'4px 10px',borderRadius:16,fontSize:12,background:'var(--surface2)',
+              color:'var(--text2)',border:'1px solid var(--border)'
+            }}>{q}</button>
+          ))}
+        </div>
+      )}
+
+      {/* Input */}
+      <div style={{padding:'8px 24px 20px',background:'var(--surface)',borderTop:'1px solid var(--border)'}}>
+        <div style={{display:'flex',gap:8,background:'var(--surface2)',border:'1px solid var(--border)',borderRadius:10,padding:4}}>
+          <textarea
+            ref={inputRef}
+            value={input}
+            onChange={e=>setInput(e.target.value)}
+            onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage();}}}
+            placeholder="Ask about title, pricing, photos, description..."
+            rows={1}
+            style={{
+              flex:1,background:'transparent',color:'var(--text)',resize:'none',
+              padding:'8px 10px',fontSize:14,lineHeight:1.4,border:'none',
+              maxHeight:120,overflow:'auto'
+            }}
+          />
+          <button className="btn btn-primary" onClick={sendMessage} disabled={!input.trim()||analyzing}
+            style={{alignSelf:'flex-end',padding:'8px 14px',borderRadius:7}}>
+            {analyzing ? <span className="spinner"/> : '↑'}
+          </button>
+        </div>
+        <div style={{display:'flex',justifyContent:'space-between',marginTop:12}}>
+          <button className="btn btn-ghost btn-sm" onClick={onPrev} disabled={!hasPrev}>← Prev item</button>
+          <span style={{color:'var(--text2)',fontSize:12,alignSelf:'center'}}>Enter to send, Shift+Enter for new line</span>
+          <button className="btn btn-ghost btn-sm" onClick={onNext} disabled={!hasNext}>Next item →</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ChatMessage({ message }) {
+  const isUser = message.role === 'user';
+  return (
+    <div className="fade-in" style={{display:'flex',gap:12,marginBottom:16,flexDirection:isUser?'row-reverse':'row'}}>
+      <div style={{
+        width:32,height:32,borderRadius:16,flexShrink:0,
+        background:isUser?'var(--surface3)':'var(--accent)',
+        display:'flex',alignItems:'center',justifyContent:'center',fontSize:14
+      }}>{isUser?'👤':'🤖'}</div>
+      <div style={{
+        maxWidth:'80%',padding:'12px 16px',lineHeight:1.6,fontSize:14,
+        background:isUser?'var(--surface3)':'var(--surface)',
+        borderRadius:isUser?'12px 4px 12px 12px':'4px 12px 12px 12px',
+        border:'1px solid var(--border)',
+        whiteSpace:'pre-wrap',wordBreak:'break-word'
+      }}>
+        <FormattedText text={message.content}/>
+      </div>
+    </div>
+  );
+}
+
+function FormattedText({ text }) {
+  // Simple markdown-ish formatting
+  const lines = text.split('\n');
+  return (
+    <span>
+      {lines.map((line, i) => {
+        if (line.startsWith('## ')) return <span key={i}><strong style={{fontSize:15}}>{line.slice(3)}</strong>{i<lines.length-1&&<br/>}</span>;
+        if (line.startsWith('### ')) return <span key={i}><strong>{line.slice(4)}</strong>{i<lines.length-1&&<br/>}</span>;
+        if (line.startsWith('**') && line.endsWith('**')) return <span key={i}><strong>{line.slice(2,-2)}</strong>{i<lines.length-1&&<br/>}</span>;
+        if (line.startsWith('- ') || line.startsWith('• ')) return <span key={i}>{'• '}{renderInline(line.slice(2))}{i<lines.length-1&&<br/>}</span>;
+        if (/^\d+\./.test(line)) return <span key={i}>{renderInline(line)}{i<lines.length-1&&<br/>}</span>;
+        return <span key={i}>{renderInline(line)}{i<lines.length-1&&<br/>}</span>;
+      })}
+    </span>
+  );
+}
+
+function renderInline(text) {
+  // Bold **text**
+  const parts = text.split(/\*\*(.*?)\*\*/g);
+  return parts.map((p,i) => i%2===1 ? <strong key={i}>{p}</strong> : p);
+}
+
+// ─── Main App ─────────────────────────────────────────────────────────────────
+function App() {
+  const [screen, setScreen] = useState('loading'); // loading | setup | ebay | main
+  const [items, setItems] = useState([]);
+  const [selectedItem, setSelectedItem] = useState(null);
+  const [analyzed, setAnalyzed] = useState({});
+  const [fetchError, setFetchError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  useEffect(() => { init(); }, []);
+
+  async function init() {
+    const settings = await api.getSettings();
+    if (!settings.claudeApiKey) { setScreen('setup'); return; }
+    const loggedIn = await api.checkEbayLogin();
+    if (!loggedIn) { setScreen('ebay'); return; }
+    setScreen('loading');
+    await loadListings();
+  }
+
+  async function loadListings() {
+    setRefreshing(true);
+    setFetchError('');
+    const result = await api.fetchListings();
+    setRefreshing(false);
+
+    if (!result || result.error) {
+      if (result?.error === 'not_logged_in') {
+        setScreen('ebay');
+      } else {
+        setFetchError(result?.error || 'Failed to fetch listings. Make sure you are signed in to eBay.');
+        setScreen('main');
+      }
+      return;
+    }
+
+    if (Array.isArray(result) && result.length > 0) {
+      setItems(result);
+      setSelectedItem(result[0]);
+      setScreen('main');
+    } else {
+      setFetchError('No active listings found, or eBay page structure has changed. Try opening Seller Hub manually and refreshing.');
+      setScreen('main');
+    }
+  }
+
+  function markItemDone(itemId) {
+    setAnalyzed(prev => ({
+      ...prev,
+      [itemId]: !prev[itemId]
+    }));
+  }
+
+  const selectedIndex = items.findIndex(i => i.id === selectedItem?.id);
+
+  if (screen === 'loading') return <LoadingScreen message="Fetching your active eBay listings..."/>;
+  if (screen === 'setup') return <SetupScreen onSave={()=>init()}/>;
+  if (screen === 'ebay') return <EbayConnectScreen onConnected={()=>loadListings()}/>;
+
+  return (
+    <div style={{display:'flex',height:'100vh',overflow:'hidden'}}>
+      <ItemListPanel
+        items={items}
+        selectedId={selectedItem?.id}
+        analyzed={analyzed}
+        onSelect={item=>{setSelectedItem(item);setFetchError('');}}
+        onRefresh={loadListings}
+        refreshing={refreshing}
+        onLogout={async()=>{
+          await api.logoutEbay();
+          setItems([]);
+          setSelectedItem(null);
+          setScreen('ebay');
+        }}
+      />
+      <div style={{flex:1,display:'flex',flexDirection:'column',overflow:'hidden'}}>
+        {fetchError && items.length === 0 ? (
+          <div style={{flex:1,display:'flex',alignItems:'center',justifyContent:'center',padding:40}}>
+            <div style={{maxWidth:480,textAlign:'center'}}>
+              <div style={{fontSize:48,marginBottom:16}}>⚠️</div>
+              <h3 style={{marginBottom:12,color:'var(--red)'}}>Could not load listings</h3>
+              <p style={{color:'var(--text2)',lineHeight:1.6,marginBottom:24}}>{fetchError}</p>
+              <div style={{display:'flex',gap:12,justifyContent:'center'}}>
+                <button className="btn btn-primary" onClick={loadListings}>Try Again</button>
+                <button className="btn btn-secondary" onClick={()=>api.openUrl('https://www.ebay.com/sh/lst/active')}>Open Seller Hub ↗</button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <AnalysisPanel
+            item={selectedItem}
+            isDone={analyzed[selectedItem?.id]}
+            onMarkDone={()=>selectedItem&&markItemDone(selectedItem.id)}
+            hasPrev={selectedIndex > 0}
+            hasNext={selectedIndex < items.length - 1}
+            onPrev={()=>selectedIndex>0&&setSelectedItem(items[selectedIndex-1])}
+            onNext={()=>selectedIndex<items.length-1&&setSelectedItem(items[selectedIndex+1])}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>

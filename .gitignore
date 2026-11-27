@@ -1,6 +1,5 @@
-.venv/
-__pycache__/
-*.pyc
-launcher.sh
-*.app
-.ebay_advisor_key
+node_modules/
+dist/
+out/
+.DS_Store
+*.log
