@@ -173,7 +173,12 @@ app.post('/api/open-login', async (req, res) => {
 
 app.post('/api/close-login', async (req, res) => {
   try {
-    if (loginProcess) { try { loginProcess.kill('SIGTERM'); } catch {} loginProcess = null; }
+    if (loginProcess) {
+      try { loginProcess.kill('SIGTERM'); } catch {}
+      loginProcess = null;
+      // Wait for Chrome to fully release the profile lock before Puppeteer reuses it
+      await new Promise(r => setTimeout(r, 2000));
+    }
     clearSingletonLocks(SESSION_DIR);
   } catch {}
   res.json({ ok: true });
@@ -181,8 +186,8 @@ app.post('/api/close-login', async (req, res) => {
 
 app.post('/api/logout', async (req, res) => {
   try {
+    if (loginProcess) { try { loginProcess.kill('SIGTERM'); } catch {} loginProcess = null; }
     if (browser) { await browser.close(); browser = null; mainPage = null; }
-    if (loginBrowser) { await loginBrowser.close(); loginBrowser = null; }
     fs.rmSync(SESSION_DIR, { recursive: true, force: true });
   } catch {}
   res.json({ ok: true });
