@@ -134,7 +134,7 @@ app.get('/api/status', async (req, res) => {
   try {
     const p = await getPage();
     await p.goto('https://www.ebay.com/sh/lst/active', { waitUntil: 'domcontentloaded', timeout: 15000 });
-    await p.waitForTimeout(2000);
+    await new Promise(r => setTimeout(r, 2000));
     const url = p.url();
     res.json({ loggedIn: !url.includes('signin') && !url.includes('login'), url });
   } catch (e) {
@@ -164,7 +164,7 @@ app.post('/api/open-login', async (req, res) => {
     await applyStealthPatches(lp);
     // Go to eBay homepage first, then sign-in — direct signin.ebay.com can trigger blocks
     await lp.goto('https://www.ebay.co.uk/', { waitUntil: 'domcontentloaded', timeout: 15000 });
-    await lp.waitForTimeout(1500);
+    await new Promise(r => setTimeout(r, 1500));
     await lp.goto('https://signin.ebay.co.uk/signin/', { waitUntil: 'domcontentloaded', timeout: 15000 });
     res.json({ ok: true });
   } catch (e) {
@@ -256,7 +256,7 @@ app.get('/api/listings', async (req, res) => {
   try {
     const p = await getPage();
     await p.goto('https://www.ebay.com/sh/lst/active', { waitUntil: 'networkidle2', timeout: 20000 });
-    await p.waitForTimeout(3000);
+    await new Promise(r => setTimeout(r, 3000));
 
     const allItems = [];
     let pageNum = 1;
@@ -271,7 +271,7 @@ app.get('/api/listings', async (req, res) => {
 
       pageNum++;
       await p.goto(result.nextUrl, { waitUntil: 'networkidle2', timeout: 20000 });
-      await p.waitForTimeout(2000);
+      await new Promise(r => setTimeout(r, 2000));
     }
 
     res.json(allItems.length ? allItems : { error: 'no_items' });
@@ -289,7 +289,7 @@ app.get('/api/item/:id', async (req, res) => {
   try {
     const p = await getPage();
     await p.goto(`https://www.ebay.com/itm/${id}`, { waitUntil: 'networkidle2', timeout: 20000 });
-    await p.waitForTimeout(2000);
+    await new Promise(r => setTimeout(r, 2000));
 
     const data = await p.evaluate(() => {
       const get = sel => document.querySelector(sel)?.textContent?.trim() || '';
@@ -394,7 +394,7 @@ app.get('/api/item/:id/comps', async (req, res) => {
         `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(usedKeywords)}&LH_Sold=1&LH_Complete=1&_sop=13&_ipg=20`,
         { waitUntil: 'domcontentloaded', timeout: 15000 }
       );
-      await p.waitForTimeout(2000);
+      await new Promise(r => setTimeout(r, 2000));
 
       data = await p.evaluate(() => {
         const results = [];
