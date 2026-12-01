@@ -44,6 +44,62 @@ function clearSingletonLocks(dir) {
   });
 }
 
+// Patches applied to every new page to mask automation signals
+async function applyStealthPatches(page) {
+  await page.evaluateOnNewDocument(() => {
+    // Hide webdriver flag
+    Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+
+    // Realistic plugins list
+    Object.defineProperty(navigator, 'plugins', {
+      get: () => {
+        const arr = [
+          { name: 'Chrome PDF Plugin', filename: 'internal-pdf-viewer', description: 'Portable Document Format' },
+          { name: 'Chrome PDF Viewer', filename: 'mhjfbmdgcfjbbpaeojofohoefgiehjai', description: '' },
+          { name: 'Native Client', filename: 'internal-nacl-plugin', description: '' },
+        ];
+        arr.__proto__ = PluginArray.prototype;
+        return arr;
+      }
+    });
+
+    // Realistic languages
+    Object.defineProperty(navigator, 'languages', { get: () => ['en-GB', 'en'] });
+
+    // Add window.chrome object expected by sites
+    if (!window.chrome) {
+      window.chrome = { runtime: {}, loadTimes: () => {}, csi: () => {}, app: {} };
+    }
+
+    // Permissions API — mask automation
+    const originalQuery = window.navigator.permissions?.query?.bind(navigator.permissions);
+    if (originalQuery) {
+      navigator.permissions.query = (parameters) =>
+        parameters.name === 'notifications'
+          ? Promise.resolve({ state: Notification.permission })
+          : originalQuery(parameters);
+    }
+
+    // Realistic screen/hardware values
+    Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });
+    Object.defineProperty(navigator, 'deviceMemory',        { get: () => 8 });
+    Object.defineProperty(navigator, 'platform',            { get: () => 'MacIntel' });
+  });
+
+  await page.setUserAgent(
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+  );
+  await page.setExtraHTTPHeaders({ 'Accept-Language': 'en-GB,en;q=0.9' });
+}
+
+const LAUNCH_ARGS = [
+  '--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage',
+  '--disable-blink-features=AutomationControlled',
+  '--disable-features=IsolateOrigins,site-per-process',
+  '--flag-switches-begin', '--disable-site-isolation-trials', '--flag-switches-end',
+  '--excludeSwitches=enable-automation',
+];
+
 async function getBrowser() {
   if (browser && browser.isConnected()) return browser;
   if (!fs.existsSync(SESSION_DIR)) fs.mkdirSync(SESSION_DIR, { recursive: true });
@@ -52,7 +108,7 @@ async function getBrowser() {
     executablePath: CHROME_PATH,
     userDataDir: SESSION_DIR,
     headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-blink-features=AutomationControlled']
+    args: LAUNCH_ARGS,
   });
   browser.on('disconnected', () => { browser = null; mainPage = null; });
   return browser;
@@ -63,8 +119,7 @@ async function getPage() {
   if (!mainPage || mainPage.isClosed()) {
     mainPage = await b.newPage();
     await mainPage.setViewport({ width: 1280, height: 900 });
-    await mainPage.setUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
-    await mainPage.setExtraHTTPHeaders({ 'Accept-Language': 'en-GB,en;q=0.9' });
+    await applyStealthPatches(mainPage);
   }
   return mainPage;
 }
@@ -103,11 +158,14 @@ app.post('/api/open-login', async (req, res) => {
       executablePath: CHROME_PATH,
       userDataDir: SESSION_DIR,
       headless: false,
-      args: ['--no-sandbox', '--start-maximized', '--disable-blink-features=AutomationControlled']
+      args: [...LAUNCH_ARGS, '--start-maximized'],
     });
     const lp = await loginBrowser.newPage();
-    await lp.setUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
-    await lp.goto('https://signin.ebay.com/signin/', { waitUntil: 'domcontentloaded' });
+    await applyStealthPatches(lp);
+    // Go to eBay homepage first, then sign-in — direct signin.ebay.com can trigger blocks
+    await lp.goto('https://www.ebay.co.uk/', { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await lp.waitForTimeout(1500);
+    await lp.goto('https://signin.ebay.co.uk/signin/', { waitUntil: 'domcontentloaded', timeout: 15000 });
     res.json({ ok: true });
   } catch (e) {
     res.json({ ok: false, error: e.message });
