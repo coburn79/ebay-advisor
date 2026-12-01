@@ -94,7 +94,11 @@ let loginBrowser = null;
 app.post('/api/open-login', async (req, res) => {
   try {
     if (!fs.existsSync(SESSION_DIR)) fs.mkdirSync(SESSION_DIR, { recursive: true });
-    if (loginBrowser) { try { await loginBrowser.close(); } catch {} }
+    // Must close the headless browser first — both share SESSION_DIR and Chrome
+    // refuses to open the same profile in two processes simultaneously.
+    if (loginBrowser) { try { await loginBrowser.close(); } catch {} loginBrowser = null; }
+    if (browser)      { try { await browser.close();      } catch {} browser = null; mainPage = null; }
+    clearSingletonLocks(SESSION_DIR);
     loginBrowser = await puppeteer.launch({
       executablePath: CHROME_PATH,
       userDataDir: SESSION_DIR,
