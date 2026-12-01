@@ -447,7 +447,10 @@ app.post('/api/cache/clear', (req, res) => {
 
 app.listen(PORT, () => console.log(`eBay Advisor running at http://localhost:${PORT}`));
 
-process.on('SIGTERM', async () => {
-  if (browser) await browser.close();
+async function gracefulShutdown() {
+  try { if (loginBrowser) await loginBrowser.close(); } catch {}
+  try { if (browser) await browser.close(); } catch {}
   process.exit(0);
-});
+}
+process.on('SIGTERM', gracefulShutdown);
+process.on('SIGINT',  gracefulShutdown);
