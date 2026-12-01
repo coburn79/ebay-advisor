@@ -2,7 +2,7 @@ const express = require('express');
 const puppeteer = require('puppeteer-core');
 const path = require('path');
 const fs = require('fs');
-const { spawn } = require('child_process');
+const { spawn, execSync } = require('child_process');
 
 const app = express();
 const PORT = 3456;
@@ -171,14 +171,18 @@ app.post('/api/open-login', async (req, res) => {
   }
 });
 
+function killLoginChrome() {
+  // Kill ALL Chrome processes using our session dir — macOS Chrome spawns helpers
+  // so just killing the initial PID misses the ones holding the profile lock.
+  try { execSync(`pkill -f "user-data-dir=${SESSION_DIR}"`, { stdio: 'ignore' }); } catch {}
+  loginProcess = null;
+}
+
 app.post('/api/close-login', async (req, res) => {
   try {
-    if (loginProcess) {
-      try { loginProcess.kill('SIGTERM'); } catch {}
-      loginProcess = null;
-      // Wait for Chrome to fully release the profile lock before Puppeteer reuses it
-      await new Promise(r => setTimeout(r, 2000));
-    }
+    killLoginChrome();
+    // Wait for Chrome helpers to fully release the profile lock
+    await new Promise(r => setTimeout(r, 2500));
     clearSingletonLocks(SESSION_DIR);
   } catch {}
   res.json({ ok: true });
@@ -186,7 +190,7 @@ app.post('/api/close-login', async (req, res) => {
 
 app.post('/api/logout', async (req, res) => {
   try {
-    if (loginProcess) { try { loginProcess.kill('SIGTERM'); } catch {} loginProcess = null; }
+    killLoginChrome();
     if (browser) { await browser.close(); browser = null; mainPage = null; }
     fs.rmSync(SESSION_DIR, { recursive: true, force: true });
   } catch {}
@@ -452,7 +456,7 @@ app.post('/api/cache/clear', (req, res) => {
 app.listen(PORT, () => console.log(`eBay Advisor running at http://localhost:${PORT}`));
 
 async function gracefulShutdown() {
-  try { if (loginProcess) loginProcess.kill('SIGTERM'); } catch {}
+  try { killLoginChrome(); } catch {}
   try { if (browser) await browser.close(); } catch {}
   process.exit(0);
 }
