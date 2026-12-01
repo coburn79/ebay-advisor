@@ -10,8 +10,8 @@
   --bg:#f5f5f7;--surface:#fff;--surface2:#fafafa;
   --border:#d2d2d7;--border2:#e8e8ed;
   --text:#1d1d1f;--text2:#6e6e73;--text3:#aeaeb2;
-  --accent:#E63326;--blue:#0071c5;--ebay-yellow:#E5A900;
-  --green:#28a745;--orange:#fd7e14;--red:#E63326;--purple:#6f42c1;
+  --accent:#E63326;--blue:#0071c5;
+  --green:#28a745;--orange:#fd7e14;--red:#E63326;
   --radius:12px;--rsm:8px;
 }
 html,body{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;
@@ -21,30 +21,30 @@ input,textarea,select{font-family:inherit;outline:none;}
 a{color:var(--blue);text-decoration:none;}
 a:hover{text-decoration:underline;}
 .btn{padding:7px 16px;border-radius:var(--rsm);font-size:13px;font-weight:500;display:inline-flex;align-items:center;gap:6px;}
-.btn-primary{background:var(--accent);color:#fff;} .btn-primary:hover{background:#c0241a;} .btn-primary:disabled{opacity:.4;cursor:default;}
+.btn-primary{background:var(--accent);color:#fff;} .btn-primary:hover{background:#c0241a;}
 .btn-blue{background:var(--blue);color:#fff;} .btn-blue:hover{background:#005fa3;}
-.btn-secondary{background:var(--surface);color:var(--text);border:1px solid var(--border);} .btn-secondary:hover{background:#f0f0f5;}
-.btn-secondary:disabled{opacity:.4;cursor:default;}
+.btn-secondary{background:var(--surface);color:var(--text);border:1px solid var(--border);}
+.btn-secondary:hover{background:#f0f0f5;} .btn-secondary:disabled{opacity:.4;cursor:default;}
 .btn-ghost{background:transparent;color:var(--text2);} .btn-ghost:hover{background:rgba(0,0,0,.05);}
 .btn-green{background:var(--green);color:#fff;} .btn-green:hover{background:#1e7e34;}
 .spinner{display:inline-block;width:16px;height:16px;border:2px solid rgba(0,0,0,.12);
   border-top-color:var(--blue);border-radius:50%;animation:spin .7s linear infinite;}
 .spinner-lg{width:28px;height:28px;border-width:3px;}
 @keyframes spin{to{transform:rotate(360deg)}}
-@keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-.fade-in{animation:fadeIn .25s ease-out;}
+@keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.fade-in{animation:fadeIn .2s ease-out;}
 .card{background:var(--surface);border-radius:var(--radius);border:1px solid var(--border);}
-
-/* Issue flag pills */
-.flag{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;white-space:nowrap;}
+.flag{display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:20px;font-size:11px;font-weight:600;white-space:nowrap;}
 .flag-red{background:rgba(230,51,38,.1);color:#c0241a;}
 .flag-orange{background:rgba(253,126,20,.1);color:#c86000;}
 .flag-yellow{background:rgba(229,169,0,.1);color:#9a6e00;}
 .flag-green{background:rgba(40,167,69,.1);color:#1a7030;}
 .flag-blue{background:rgba(0,113,197,.1);color:var(--blue);}
-
 .comp-sold{color:var(--green);font-weight:600;}
-.divider{height:1px;background:var(--border2);margin:16px 0;}
+.divider{height:1px;background:var(--border2);margin:14px 0;}
+select{border:1px solid var(--border);border-radius:var(--rsm);padding:5px 10px;background:var(--surface);color:var(--text);font-size:13px;}
+textarea{border:1px solid var(--border);border-radius:var(--rsm);padding:8px 10px;resize:vertical;line-height:1.5;}
+textarea:focus{border-color:var(--blue);}
 </style>
 </head>
 <body>
@@ -55,17 +55,15 @@ a:hover{text-decoration:underline;}
 <script>
 // ─── State ────────────────────────────────────────────────────────────────────
 const S = {
-  screen: 'loading',
+  screen: 'loading', loadingMsg: '',
   listings: [],
   idx: 0,
-  details: null,
-  comps: null,
-  loadingDetails: false,
-  loadingComps: false,
-  error: '',
-  copied: false,
-  reviewed: {},   // id -> true
-  notes: {},      // id -> string
+  details: null, comps: null,
+  loadingDetails: false, loadingComps: false,
+  error: '', copied: false,
+  reviewed: {}, notes: {},
+  filter: 'all',   // 'all' | 'issues' | 'unreviewed'
+  sort: 'default', // 'default' | 'issues' | 'price'
 };
 
 function set(partial, skipRender) {
@@ -81,110 +79,109 @@ function detectIssues(item, det) {
   const flags = [];
   const title = item.title || det?.title || '';
 
-  // Title
-  if (title.length < 40) flags.push({ level: 'red', label: 'Very short title', detail: `${title.length}/80 chars — missing keywords` });
-  else if (title.length < 60) flags.push({ level: 'orange', label: 'Short title', detail: `${title.length}/80 chars — room for more keywords` });
-  else if (title.length >= 70) flags.push({ level: 'green', label: `Title ${title.length}/80`, detail: 'Good keyword use' });
+  if (title.length < 40)      flags.push({ level:'red',    label:`Title ${title.length}/80`, detail:'Very short — missing search keywords' });
+  else if (title.length < 60) flags.push({ level:'orange', label:`Title ${title.length}/80`, detail:'Room for more keywords' });
+  else                        flags.push({ level:'green',  label:`Title ${title.length}/80`, detail:'Good keyword use' });
 
-  // Photos
   const photoCount = det?.photoCount || 0;
   if (photoCount > 0) {
-    if (photoCount < 3) flags.push({ level: 'red', label: `Only ${photoCount} photo${photoCount===1?'':'s'}`, detail: 'eBay recommends 8–12' });
-    else if (photoCount < 6) flags.push({ level: 'orange', label: `${photoCount} photos`, detail: 'Add more (aim for 8+)' });
-    else if (photoCount >= 8) flags.push({ level: 'green', label: `${photoCount} photos`, detail: 'Good' });
-    else flags.push({ level: 'yellow', label: `${photoCount} photos`, detail: 'Could add more' });
+    if (photoCount < 3)       flags.push({ level:'red',    label:`${photoCount} photo${photoCount===1?'':'s'}`, detail:'eBay recommends 8–12' });
+    else if (photoCount < 6)  flags.push({ level:'orange', label:`${photoCount} photos`, detail:'Aim for 8+' });
+    else if (photoCount >= 8) flags.push({ level:'green',  label:`${photoCount} photos`, detail:'Good' });
+    else                      flags.push({ level:'yellow', label:`${photoCount} photos`, detail:'Could add more' });
   }
 
-  // Item specifics
   const specCount = Object.keys(det?.specs || {}).length;
-  if (specCount < 3) flags.push({ level: 'red', label: 'Few item specifics', detail: `Only ${specCount} filled — hurts search ranking` });
-  else if (specCount < 7) flags.push({ level: 'orange', label: `${specCount} item specifics`, detail: 'Fill more for better search visibility' });
-  else flags.push({ level: 'green', label: `${specCount} specifics`, detail: 'Good coverage' });
+  if      (specCount < 3) flags.push({ level:'red',    label:`${specCount} specifics`, detail:'Too few — hurts search ranking' });
+  else if (specCount < 7) flags.push({ level:'orange', label:`${specCount} specifics`, detail:'Fill more for better visibility' });
+  else                    flags.push({ level:'green',  label:`${specCount} specifics`, detail:'Good coverage' });
 
-  // Days listed
   if (det?.daysListed != null) {
-    if (det.daysListed > 60) flags.push({ level: 'red', label: `Listed ${det.daysListed} days`, detail: 'Consider relisting to refresh' });
-    else if (det.daysListed > 30) flags.push({ level: 'orange', label: `Listed ${det.daysListed} days`, detail: 'Getting stale — review pricing' });
+    if      (det.daysListed > 60) flags.push({ level:'red',    label:`${det.daysListed}d listed`, detail:'Relist to refresh visibility' });
+    else if (det.daysListed > 30) flags.push({ level:'orange', label:`${det.daysListed}d listed`, detail:'Getting stale — review pricing' });
   }
 
-  // Description
-  const descLen = (det?.description || '').length;
-  if (descLen < 50) flags.push({ level: 'orange', label: 'Thin description', detail: 'Add condition details, dimensions, features' });
+  if ((det?.description || '').length < 50)
+    flags.push({ level:'orange', label:'Thin description', detail:'Add condition details & dimensions' });
 
-  // Watchers
-  const watches = parseInt((item.watchers || det?.watchers || '').replace(/\D/g, '')) || 0;
-  const views = parseInt((item.views || '').replace(/\D/g, '')) || 0;
-  if (views > 50 && watches === 0) flags.push({ level: 'orange', label: 'No watchers', detail: `${views} views but no watchers — price may be too high` });
-  if (watches >= 5) flags.push({ level: 'green', label: `${watches} watching`, detail: 'Strong interest' });
-
-  // Shipping
-  if (!det?.shipping || det.shipping === '') flags.push({ level: 'yellow', label: 'Shipping unclear', detail: 'Check shipping options are set' });
+  const watches = parseInt((item.watchers || det?.watchers || '').replace(/\D/g,'')) || 0;
+  const views   = parseInt((item.views || '').replace(/\D/g,'')) || 0;
+  if (views > 50 && watches === 0) flags.push({ level:'orange', label:'No watchers', detail:`${views} views but no watchers — may be overpriced` });
+  if (watches >= 5)                flags.push({ level:'green',  label:`${watches} watching`, detail:'Strong interest' });
 
   return flags;
+}
+
+function issueScore(flags) {
+  return flags.filter(f=>f.level==='red').length*2 + flags.filter(f=>f.level==='orange').length;
 }
 
 // ─── Smart Claude prompt ──────────────────────────────────────────────────────
 function buildClaudePrompt(item, det, comps, flags) {
   const title = item.title || det?.title || '';
   const price = item.price || det?.price || 'Unknown';
+  const topIssues = flags.filter(f=>f.level==='red'||f.level==='orange').map(f=>f.label).slice(0,3);
 
-  // Find top issues to focus on
-  const redFlags = flags.filter(f => f.level === 'red').map(f => f.label);
-  const orangeFlags = flags.filter(f => f.level === 'orange').map(f => f.label);
-  const topIssues = [...redFlags, ...orangeFlags].slice(0, 3);
-
-  let focusLine = '';
-  if (item.views && det?.daysListed > 30) {
-    focusLine = `\nThis has been listed ${det.daysListed} days. Focus on why it isn't selling and what the single most impactful change would be.`;
-  } else if (topIssues.length > 0) {
-    focusLine = `\nI've spotted these potential issues: ${topIssues.join(', ')}. Address these specifically.`;
-  }
+  let focusLine = topIssues.length > 0
+    ? `\nI've spotted these potential issues: ${topIssues.join(', ')}. Address these specifically.` : '';
+  if (det?.daysListed > 30)
+    focusLine += `\nThis has been listed ${det.daysListed} days — focus on why it isn't selling.`;
 
   let compsLine = '';
   if (comps?.stats) {
-    compsLine = `\nSold comps (last ${comps.stats.count} sales): avg £${comps.stats.avg}, range £${comps.stats.min}–£${comps.stats.max}.`;
-    const myPrice = parseFloat(price.replace(/[^0-9.]/g, ''));
+    compsLine = `\nSold comps (${comps.stats.count} sales): avg £${comps.stats.avg}, range £${comps.stats.min}–£${comps.stats.max}.`;
+    const myPrice = parseFloat(price.replace(/[^0-9.]/g,''));
     if (!isNaN(myPrice) && comps.stats.avg > 0) {
-      const diff = Math.round((myPrice - comps.stats.avg) / comps.stats.avg * 100);
-      if (diff > 15) compsLine += ` My price is ${diff}% above average — is this justified?`;
+      const diff = Math.round((myPrice-comps.stats.avg)/comps.stats.avg*100);
+      if      (diff >  15) compsLine += ` My price is ${diff}% above average — is this justified?`;
       else if (diff < -15) compsLine += ` My price is ${Math.abs(diff)}% below average — am I underpricing?`;
     }
   }
 
   const lines = [
-    `Please analyse this eBay listing and advise what to change to get it sold:${focusLine}${compsLine}`,
-    ``,
-    `TITLE (${title.length}/80 chars): ${title}`,
-    `PRICE: ${price}`,
-    `CONDITION: ${det?.condition || 'Unknown'}`,
-    `CATEGORY: ${det?.category || 'Unknown'}`,
-    `PHOTOS: ${det?.photoCount || 'Unknown'}`,
-    `VIEWS: ${item.views || 'Unknown'}`,
-    `WATCHERS: ${item.watchers || det?.watchers || 'Unknown'}`,
-    `DAYS LISTED: ${det?.daysListed != null ? det.daysListed + ' days' : 'Unknown'}`,
-    `SHIPPING: ${det?.shipping || 'Unknown'}`,
-    `URL: ${item.url}`,
+    `Please analyse this eBay listing and advise what to change to get it sold:${focusLine}${compsLine}`,``,
+    `TITLE (${title.length}/80): ${title}`,`PRICE: ${price}`,
+    `CONDITION: ${det?.condition||'Unknown'}`,`CATEGORY: ${det?.category||'Unknown'}`,
+    `PHOTOS: ${det?.photoCount||'Unknown'}`,`VIEWS: ${item.views||'Unknown'}`,
+    `WATCHERS: ${item.watchers||det?.watchers||'Unknown'}`,
+    `DAYS LISTED: ${det?.daysListed!=null?det.daysListed+' days':'Unknown'}`,
+    `SHIPPING: ${det?.shipping||'Unknown'}`,`URL: ${item.url}`,
   ];
-
-  const specCount = Object.keys(det?.specs || {}).length;
+  const specCount = Object.keys(det?.specs||{}).length;
   if (specCount > 0) {
-    lines.push(``, `ITEM SPECIFICS (${specCount} filled):`);
-    Object.entries(det.specs).slice(0, 15).forEach(([k, v]) => lines.push(`  ${k}: ${v}`));
+    lines.push(``,`ITEM SPECIFICS (${specCount}):`);
+    Object.entries(det.specs).slice(0,15).forEach(([k,v])=>lines.push(`  ${k}: ${v}`));
   }
-
-  if (det?.description) {
-    lines.push(``, `DESCRIPTION EXCERPT:`, det.description.substring(0, 500));
-  }
-
+  if (det?.description) lines.push(``,`DESCRIPTION EXCERPT:`,det.description.substring(0,500));
   return lines.join('\n');
 }
 
-// ─── Render helpers ───────────────────────────────────────────────────────────
-function flagHtml(flag) {
-  return `<span class="flag flag-${flag.level}" title="${flag.detail}">${
-    flag.level==='red'?'⚠':'flag-orange'===`flag-${flag.level}`?'⚡':
-    flag.level==='green'?'✓':flag.level==='yellow'?'·':'ℹ'
-  } ${flag.label}</span>`;
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+function flagHtml(f) {
+  const icon = f.level==='red'?'⚠':f.level==='orange'?'⚡':f.level==='green'?'✓':f.level==='yellow'?'·':'ℹ';
+  return `<span class="flag flag-${f.level}" title="${f.detail}">${icon} ${f.label}</span>`;
+}
+
+function filteredSorted() {
+  let items = S.listings.map((item,i) => ({item,i}));
+  if (S.filter==='issues')     items = items.filter(({item}) => item.title.length < 60);
+  if (S.filter==='unreviewed') items = items.filter(({item}) => !S.reviewed[item.id]);
+  if (S.sort==='price') {
+    items.sort((a,b) => {
+      const pa = parseFloat((a.item.price||'').replace(/[^0-9.]/g,''))||0;
+      const pb = parseFloat((b.item.price||'').replace(/[^0-9.]/g,''))||0;
+      return pb - pa;
+    });
+  } else if (S.sort==='issues') {
+    items.sort((a,b) => issueScore(detectIssues(b.item,null)) - issueScore(detectIssues(a.item,null)));
+  }
+  return items;
+}
+
+function nextUnreviewedIdx(from) {
+  for (let i=from+1; i<S.listings.length; i++) if (!S.reviewed[S.listings[i].id]) return i;
+  for (let i=0; i<from; i++)                   if (!S.reviewed[S.listings[i].id]) return i;
+  return -1;
 }
 
 // ─── Screens ──────────────────────────────────────────────────────────────────
@@ -203,67 +200,74 @@ function renderLogin() {
       <p style="color:var(--text2);line-height:1.6;margin-bottom:28px;">
         Sign in to your eBay account to get started.<br>Your session is saved — you only do this once.
       </p>
-      ${S.error ? `<div style="padding:12px 14px;background:#fff0f0;border:1px solid #ffd0d0;border-radius:var(--rsm);color:var(--red);margin-bottom:16px;font-size:13px;text-align:left;">${S.error}</div>` : ''}
-      <button class="btn btn-blue" id="btn-login" style="width:100%;padding:13px;font-size:15px;justify-content:center;">
-        🔓 Sign in to eBay
-      </button>
-      <button class="btn btn-secondary" id="btn-check" style="width:100%;padding:11px;margin-top:10px;justify-content:center;">
-        ✓ Done — check connection
-      </button>
-      <p style="font-size:12px;color:var(--text3);margin-top:20px;line-height:1.5;">
-        A Chrome window will open for eBay login.<br>Sign in, then click the button above.
-      </p>
+      ${S.error?`<div style="padding:12px 14px;background:#fff0f0;border:1px solid #ffd0d0;border-radius:var(--rsm);color:var(--red);margin-bottom:16px;font-size:13px;text-align:left;">${S.error}</div>`:''}
+      <button class="btn btn-blue" id="btn-login" style="width:100%;padding:13px;font-size:15px;justify-content:center;">🔓 Sign in to eBay</button>
+      <button class="btn btn-secondary" id="btn-check" style="width:100%;padding:11px;margin-top:10px;justify-content:center;">✓ Done — check connection</button>
+      <p style="font-size:12px;color:var(--text3);margin-top:20px;line-height:1.5;">A Chrome window will open for eBay login.<br>Sign in, then click the button above.</p>
     </div>
   </div>`;
 }
 
 function renderListings() {
-  const items = S.listings;
-  const total = items.length;
+  const visible = filteredSorted();
+  const total = S.listings.length;
   const doneCount = Object.values(S.reviewed).filter(Boolean).length;
-  const pct = total ? Math.round(doneCount / total * 100) : 0;
+  const pct = total ? Math.round(doneCount/total*100) : 0;
 
-  return `<div style="max-width:980px;margin:0 auto;padding:32px 24px;">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+  return `<div style="max-width:980px;margin:0 auto;padding:28px 20px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
       <div>
         <h1 style="font-size:20px;font-weight:700;">🏷️ eBay Advisor</h1>
-        <p style="color:var(--text2);margin-top:3px;font-size:13px;">${total} active listing${total!==1?'s':''} · ${doneCount} of ${total} reviewed</p>
+        <p style="color:var(--text2);margin-top:3px;font-size:12px;">${total} listing${total!==1?'s':''} · ${doneCount}/${total} reviewed · ← → arrow keys to navigate items</p>
       </div>
-      <div style="display:flex;gap:8px;">
-        <button class="btn btn-secondary" id="btn-refresh">↻ Refresh</button>
-        <button class="btn btn-ghost" id="btn-logout" style="color:var(--text3);">Sign out</button>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <button class="btn btn-secondary" id="btn-refresh" style="font-size:12px;">↻ Refresh</button>
+        <button class="btn btn-ghost" id="btn-logout" style="color:var(--text3);font-size:12px;">Sign out</button>
       </div>
     </div>
 
-    <div style="height:5px;background:var(--border2);border-radius:3px;margin-bottom:28px;">
+    <div style="height:5px;background:var(--border2);border-radius:3px;margin-bottom:16px;">
       <div style="height:100%;background:var(--green);border-radius:3px;width:${pct}%;transition:width .4s;"></div>
     </div>
 
-    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;">
-      ${items.map((item, i) => {
-        const done = !!S.reviewed[item.id];
-        // Quick title-only flags (don't need full details)
-        const quickFlags = [];
-        if (item.title.length < 55) quickFlags.push({ level: item.title.length < 40 ? 'red' : 'orange', label: `Title ${item.title.length}/80` });
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:16px;flex-wrap:wrap;">
+      <select id="sel-filter">
+        <option value="all"        ${S.filter==='all'?'selected':''}>All listings</option>
+        <option value="issues"     ${S.filter==='issues'?'selected':''}>Has issues</option>
+        <option value="unreviewed" ${S.filter==='unreviewed'?'selected':''}>Not yet reviewed</option>
+      </select>
+      <select id="sel-sort">
+        <option value="default" ${S.sort==='default'?'selected':''}>Default order</option>
+        <option value="issues"  ${S.sort==='issues'?'selected':''}>Most issues first</option>
+        <option value="price"   ${S.sort==='price'?'selected':''}>Highest price first</option>
+      </select>
+      <span style="font-size:12px;color:var(--text3);">${visible.length} shown</span>
+    </div>
 
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;">
+      ${visible.map(({item,i}) => {
+        const done = !!S.reviewed[item.id];
+        const quickFlags = [];
+        if (item.title.length < 55) quickFlags.push({level:item.title.length<40?'red':'orange',label:`Title ${item.title.length}/80`});
         return `<div class="card item-card fade-in" data-index="${i}" style="
-          padding:14px;cursor:pointer;transition:box-shadow .15s,border-color .15s;
-          ${done ? 'border-color:var(--green);opacity:.75;' : ''}
-          " onmouseenter="this.style.boxShadow='0 4px 16px rgba(0,0,0,.09)'"
-            onmouseleave="this.style.boxShadow=''">
-          <div style="display:flex;gap:10px;align-items:flex-start;">
+            padding:13px;cursor:pointer;transition:box-shadow .15s,border-color .15s;
+            ${done?'border-color:var(--green);opacity:.72;':''}"
+          onmouseenter="this.style.boxShadow='0 4px 16px rgba(0,0,0,.09)'"
+          onmouseleave="this.style.boxShadow=''">
+          <div style="display:flex;gap:9px;align-items:flex-start;">
             ${item.imageUrl
-              ? `<img src="${item.imageUrl}" style="width:56px;height:56px;object-fit:cover;border-radius:8px;flex-shrink:0;" onerror="this.style.display='none'">`
-              : `<div style="width:56px;height:56px;border-radius:8px;background:var(--bg);display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0;">📦</div>`}
+              ?`<img src="${item.imageUrl}" style="width:52px;height:52px;object-fit:cover;border-radius:7px;flex-shrink:0;" onerror="this.style.display='none'">`
+              :`<div style="width:52px;height:52px;border-radius:7px;background:var(--bg);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">📦</div>`}
             <div style="flex:1;min-width:0;">
-              <p style="font-weight:500;font-size:12.5px;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${item.title}</p>
-              <div style="display:flex;align-items:center;gap:8px;margin-top:5px;flex-wrap:wrap;">
+              <p style="font-weight:500;font-size:12px;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${item.title}</p>
+              <div style="display:flex;align-items:center;gap:7px;margin-top:4px;flex-wrap:wrap;">
                 <span style="font-weight:700;font-size:13px;color:var(--accent);">${item.price||'—'}</span>
-                ${item.views ? `<span style="font-size:11px;color:var(--text2);">👁 ${item.views}</span>` : ''}
-                ${item.watchers ? `<span style="font-size:11px;color:var(--text2);">⭐ ${item.watchers}</span>` : ''}
-                ${done ? '<span class="flag flag-green">✓ Done</span>' : ''}
+                ${item.views?`<span style="font-size:11px;color:var(--text2);">👁 ${item.views}</span>`:''}
+                ${item.watchers?`<span style="font-size:11px;color:var(--text2);">⭐ ${item.watchers}</span>`:''}
+                ${done?'<span class="flag flag-green">✓ Done</span>':''}
               </div>
-              ${quickFlags.length ? `<div style="display:flex;gap:4px;margin-top:6px;flex-wrap:wrap;">${quickFlags.map(flagHtml).join('')}</div>` : ''}
+              ${quickFlags.length?`<div style="display:flex;gap:3px;margin-top:5px;flex-wrap:wrap;">${quickFlags.map(flagHtml).join('')}</div>`:''}
+              ${S.notes[item.id]?`<div style="margin-top:4px;font-size:11px;color:var(--text2);font-style:italic;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">📝 ${S.notes[item.id]}</div>`:''}
             </div>
           </div>
         </div>`;
@@ -273,276 +277,266 @@ function renderListings() {
 }
 
 function renderItem() {
-  const item = S.listings[S.idx];
-  const det = S.details;
+  const item  = S.listings[S.idx];
+  const det   = S.details;
   const comps = S.comps;
   const total = S.listings.length;
-  const flags = det ? detectIssues(item, det) : [];
-  const redOrangeCount = flags.filter(f => f.level === 'red' || f.level === 'orange').length;
-
+  const flags = detectIssues(item, det);
+  const redOrangeCount = flags.filter(f=>f.level==='red'||f.level==='orange').length;
   const claudeText = buildClaudePrompt(item, det, comps, flags);
+  const note = S.notes[item.id] || '';
 
-  // Comps section
   let compsSection = '';
   if (S.loadingComps) {
-    compsSection = `<div style="text-align:center;padding:16px 0;color:var(--text2);font-size:13px;">
-      <div class="spinner" style="border-top-color:var(--green);"></div>
-      <span style="margin-left:8px;">Fetching sold comps...</span>
-    </div>`;
+    compsSection = `<div style="text-align:center;padding:14px 0;color:var(--text2);font-size:12px;display:flex;align-items:center;gap:8px;justify-content:center;">
+      <div class="spinner" style="border-top-color:var(--green);"></div> Fetching sold comps...</div>`;
+  } else if (comps?.noResults) {
+    compsSection = `<div style="margin-top:12px;padding:8px 10px;background:var(--bg);border-radius:var(--rsm);font-size:12px;color:var(--text3);">
+      No sold comps found — title may be too unique to match.</div>`;
   } else if (comps?.stats) {
     const myPrice = parseFloat((item.price||'').replace(/[^0-9.]/g,''));
-    const priceDiff = !isNaN(myPrice) && comps.stats.avg > 0
-      ? Math.round((myPrice - comps.stats.avg) / comps.stats.avg * 100) : null;
-
-    compsSection = `<div style="margin-top:16px;">
-      <h3 style="font-weight:600;font-size:14px;margin-bottom:10px;">📊 Sold Comps (last ${comps.stats.count} sales)</h3>
-      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px;">
-        ${[['Avg',comps.stats.avg],['Median',comps.stats.median],['Low',comps.stats.min],['High',comps.stats.max]].map(([l,v])=>`
-          <div style="background:var(--bg);border-radius:var(--rsm);padding:8px;text-align:center;">
-            <div style="font-size:10px;color:var(--text2);margin-bottom:2px;">${l}</div>
-            <div style="font-weight:700;font-size:13px;" class="comp-sold">£${v}</div>
+    const priceDiff = !isNaN(myPrice)&&comps.stats.avg>0
+      ? Math.round((myPrice-comps.stats.avg)/comps.stats.avg*100) : null;
+    compsSection = `<div style="margin-top:12px;">
+      <h3 style="font-weight:600;font-size:12px;color:var(--text2);margin-bottom:7px;text-transform:uppercase;letter-spacing:.4px;">Sold Comps (${comps.stats.count} sales${comps.broadened?' · broadened search':''})</h3>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:7px;">
+        ${[['Avg',comps.stats.avg],['Med',comps.stats.median],['Low',comps.stats.min],['High',comps.stats.max]].map(([l,v])=>`
+          <div style="background:var(--bg);border-radius:var(--rsm);padding:6px;text-align:center;">
+            <div style="font-size:10px;color:var(--text2);">${l}</div>
+            <div class="comp-sold" style="font-size:12px;font-weight:700;">£${v}</div>
           </div>`).join('')}
       </div>
-      ${priceDiff !== null ? `<div style="padding:8px 12px;border-radius:var(--rsm);font-size:12.5px;background:${
-        Math.abs(priceDiff)>15?(priceDiff>0?'rgba(230,51,38,.08)':'rgba(253,126,20,.08)'):'rgba(40,167,69,.08)'
-      };color:${Math.abs(priceDiff)>15?(priceDiff>0?'var(--red)':'var(--orange)'):'var(--green)'};">
-        ${priceDiff > 15 ? `⚠ Your price (${item.price}) is ${priceDiff}% above the average sold price — may be overpriced`
-          : priceDiff < -15 ? `⚡ Your price is ${Math.abs(priceDiff)}% below average — you may be underpricing`
-          : `✓ Your price is in line with the market (${priceDiff > 0 ? '+' : ''}${priceDiff}% vs avg)`}
-      </div>` : ''}
-      <div style="display:flex;flex-direction:column;gap:4px;margin-top:10px;">
+      ${priceDiff!==null?`<div style="padding:6px 9px;border-radius:var(--rsm);font-size:12px;
+        background:${Math.abs(priceDiff)>15?(priceDiff>0?'rgba(230,51,38,.07)':'rgba(253,126,20,.07)'):'rgba(40,167,69,.07)'};
+        color:${Math.abs(priceDiff)>15?(priceDiff>0?'var(--red)':'var(--orange)'):'var(--green)'};">
+        ${priceDiff>15?`⚠ ${priceDiff}% above average sold price`
+          :priceDiff<-15?`⚡ ${Math.abs(priceDiff)}% below average — may be underpriced`
+          :`✓ Price in line with market (${priceDiff>0?'+':''}${priceDiff}%)`}
+      </div>`:''}
+      <div style="display:flex;flex-direction:column;gap:3px;margin-top:7px;">
         ${comps.items.slice(0,5).map(c=>`
-          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;padding:4px 0;border-bottom:1px solid var(--border2);">
-            <span style="color:var(--text2);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:220px;">${c.title}</span>
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;padding:3px 0;border-bottom:1px solid var(--border2);">
+            <span style="color:var(--text2);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:195px;" title="${c.title}">${c.title}</span>
             <span class="comp-sold">${c.priceText}</span>
           </div>`).join('')}
       </div>
     </div>`;
-  } else if (comps?.error) {
-    compsSection = `<div style="margin-top:16px;font-size:12px;color:var(--text3);">Could not load sold comps.</div>`;
   }
 
-  return `<div style="max-width:980px;margin:0 auto;padding:24px;">
-
-    <!-- Nav -->
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;">
+  return `<div style="max-width:980px;margin:0 auto;padding:20px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
       <button class="btn btn-ghost" id="btn-back">← All Listings</button>
-      <span style="color:var(--text2);font-size:13px;">
-        ${S.idx+1} of ${total} · ${Object.values(S.reviewed).filter(Boolean).length} reviewed
-      </span>
-      <div style="display:flex;gap:6px;">
-        <button class="btn btn-secondary" id="btn-prev" ${S.idx===0?'disabled':''}>← Prev</button>
-        <button class="btn btn-secondary" id="btn-next" ${S.idx===total-1?'disabled':''}>Next →</button>
+      <span style="color:var(--text2);font-size:12px;">${S.idx+1} / ${total} · ← → keys to navigate</span>
+      <div style="display:flex;gap:5px;">
+        <button class="btn btn-secondary" id="btn-prev" ${S.idx===0?'disabled':''} style="font-size:12px;">← Prev</button>
+        <button class="btn btn-secondary" id="btn-next" ${S.idx===total-1?'disabled':''} style="font-size:12px;">Next →</button>
       </div>
     </div>
 
-    <div style="display:grid;grid-template-columns:1fr 320px;gap:18px;align-items:start;">
+    <div style="display:grid;grid-template-columns:1fr 310px;gap:14px;align-items:start;">
 
       <!-- Left -->
-      <div>
-        <div class="card fade-in" style="padding:22px;">
-
-          <!-- Header -->
-          <div style="display:flex;gap:14px;align-items:flex-start;margin-bottom:16px;">
-            ${item.imageUrl ? `<img src="${item.imageUrl}" style="width:72px;height:72px;object-fit:cover;border-radius:10px;flex-shrink:0;" onerror="this.style.display='none'">` : ''}
-            <div style="flex:1;min-width:0;">
-              <h2 style="font-size:16px;font-weight:600;line-height:1.4;margin-bottom:6px;">${item.title}</h2>
-              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                <span style="font-size:19px;font-weight:700;color:var(--accent);">${item.price||(det?.price||'—')}</span>
-                ${det?.condition ? `<span class="flag flag-blue">${det.condition}</span>` : ''}
-                ${det?.category ? `<span style="font-size:11px;color:var(--text2);">📁 ${det.category}</span>` : ''}
-              </div>
-              <div style="display:flex;gap:12px;margin-top:5px;flex-wrap:wrap;">
-                ${item.views ? `<span style="font-size:12px;color:var(--text2);">👁 ${item.views} views</span>` : ''}
-                ${(item.watchers||det?.watchers) ? `<span style="font-size:12px;color:var(--text2);">⭐ ${item.watchers||det.watchers} watching</span>` : ''}
-                ${det?.daysListed != null ? `<span style="font-size:12px;color:var(--text2);">📅 Listed ${det.daysListed} days ago</span>` : ''}
-                ${det?.shipping ? `<span style="font-size:12px;color:var(--text2);">📦 ${det.shipping}</span>` : ''}
-              </div>
+      <div class="card fade-in" style="padding:20px;">
+        <div style="display:flex;gap:12px;align-items:flex-start;margin-bottom:14px;">
+          ${item.imageUrl?`<img src="${item.imageUrl}" style="width:68px;height:68px;object-fit:cover;border-radius:9px;flex-shrink:0;" onerror="this.style.display='none'">`:''}
+          <div style="flex:1;min-width:0;">
+            <h2 style="font-size:15px;font-weight:600;line-height:1.4;margin-bottom:5px;">${item.title}</h2>
+            <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap;">
+              <span style="font-size:18px;font-weight:700;color:var(--accent);">${item.price||(det?.price||'—')}</span>
+              ${det?.condition?`<span class="flag flag-blue">${det.condition}</span>`:''}
+            </div>
+            <div style="display:flex;gap:9px;margin-top:4px;flex-wrap:wrap;">
+              ${item.views?`<span style="font-size:12px;color:var(--text2);">👁 ${item.views}</span>`:''}
+              ${(item.watchers||det?.watchers)?`<span style="font-size:12px;color:var(--text2);">⭐ ${item.watchers||det.watchers}</span>`:''}
+              ${det?.daysListed!=null?`<span style="font-size:12px;color:var(--text2);">📅 ${det.daysListed}d listed</span>`:''}
+              ${det?.shipping?`<span style="font-size:12px;color:var(--text2);">📦 ${det.shipping}</span>`:''}
+              ${det?.category?`<span style="font-size:12px;color:var(--text2);">📁 ${det.category}</span>`:''}
             </div>
           </div>
+        </div>
 
-          ${S.loadingDetails ? `<div style="text-align:center;padding:24px;color:var(--text2);">
-            <div class="spinner" style="border-top-color:var(--blue);"></div>
-            <p style="margin-top:8px;font-size:13px;">Loading listing details...</p>
-          </div>` : ''}
+        ${S.loadingDetails?`<div style="text-align:center;padding:20px;color:var(--text2);">
+          <div class="spinner" style="border-top-color:var(--blue);"></div>
+          <p style="margin-top:7px;font-size:12px;">Loading details...</p></div>`:''}
 
-          <!-- Issue flags -->
-          ${!S.loadingDetails && flags.length > 0 ? `
-            <div style="margin-bottom:16px;">
-              <div style="font-size:12px;font-weight:600;color:var(--text2);margin-bottom:7px;">
-                ${redOrangeCount > 0 ? `⚠ ${redOrangeCount} issue${redOrangeCount>1?'s':''} detected` : '✓ Listing looks healthy'}
-              </div>
-              <div style="display:flex;gap:5px;flex-wrap:wrap;">${flags.map(flagHtml).join('')}</div>
+        ${!S.loadingDetails&&flags.length?`
+          <div style="margin-bottom:12px;">
+            <div style="font-size:11px;font-weight:600;color:var(--text2);margin-bottom:6px;text-transform:uppercase;letter-spacing:.4px;">
+              ${redOrangeCount>0?`⚠ ${redOrangeCount} issue${redOrangeCount>1?'s':''} detected`:'✓ Listing looks healthy'}
             </div>
-            <div class="divider"></div>` : ''}
+            <div style="display:flex;gap:4px;flex-wrap:wrap;">${flags.map(flagHtml).join('')}</div>
+          </div><div class="divider"></div>`:''
+        }
 
-          ${!S.loadingDetails && det ? `
-            ${det.description ? `<div style="margin-bottom:16px;">
-              <h3 style="font-weight:600;font-size:13px;color:var(--text2);margin-bottom:6px;text-transform:uppercase;letter-spacing:.5px;">Description</h3>
-              <p style="font-size:13px;color:var(--text);line-height:1.6;white-space:pre-wrap;">${det.description.substring(0,700)}${det.description.length>700?'…':''}</p>
-            </div><div class="divider"></div>` : ''}
+        ${!S.loadingDetails&&det?`
+          ${det.description?`<div style="margin-bottom:12px;">
+            <h3 style="font-weight:600;font-size:12px;color:var(--text2);margin-bottom:5px;text-transform:uppercase;letter-spacing:.4px;">Description</h3>
+            <p style="font-size:12.5px;line-height:1.6;white-space:pre-wrap;">${det.description.substring(0,700)}${det.description.length>700?'…':''}</p>
+          </div><div class="divider"></div>`:''}
 
-            ${det.photos?.length > 0 ? `<div style="margin-bottom:16px;">
-              <h3 style="font-weight:600;font-size:13px;color:var(--text2);margin-bottom:8px;text-transform:uppercase;letter-spacing:.5px;">Photos (${det.photoCount})</h3>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                ${det.photos.map(src=>`<img src="${src}" style="width:72px;height:72px;object-fit:cover;border-radius:6px;border:1px solid var(--border);" onerror="this.style.display='none'">`).join('')}
-              </div>
-            </div><div class="divider"></div>` : ''}
+          ${det.photos?.length?`<div style="margin-bottom:12px;">
+            <h3 style="font-weight:600;font-size:12px;color:var(--text2);margin-bottom:6px;text-transform:uppercase;letter-spacing:.4px;">Photos (${det.photoCount})</h3>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              ${det.photos.map(src=>`<img src="${src}" style="width:64px;height:64px;object-fit:cover;border-radius:6px;border:1px solid var(--border);" onerror="this.style.display='none'">`).join('')}
+            </div>
+          </div><div class="divider"></div>`:''}
 
-            ${Object.keys(det.specs||{}).length > 0 ? `<div>
-              <h3 style="font-weight:600;font-size:13px;color:var(--text2);margin-bottom:8px;text-transform:uppercase;letter-spacing:.5px;">Item Specifics (${Object.keys(det.specs).length})</h3>
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:3px 16px;">
-                ${Object.entries(det.specs).slice(0,20).map(([k,v])=>`
-                  <div style="font-size:12px;color:var(--text2);padding:2px 0;">${k}</div>
-                  <div style="font-size:12px;font-weight:500;padding:2px 0;">${v}</div>
-                `).join('')}
-              </div>
-            </div>` : ''}
+          ${Object.keys(det.specs||{}).length?`<div style="margin-bottom:4px;">
+            <h3 style="font-weight:600;font-size:12px;color:var(--text2);margin-bottom:6px;text-transform:uppercase;letter-spacing:.4px;">Item Specifics (${Object.keys(det.specs).length})</h3>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:2px 14px;">
+              ${Object.entries(det.specs).slice(0,20).map(([k,v])=>`
+                <div style="font-size:11.5px;color:var(--text2);padding:2px 0;">${k}</div>
+                <div style="font-size:11.5px;font-weight:500;padding:2px 0;">${v}</div>`).join('')}
+            </div>
+          </div>`:''}
+          ${compsSection}
+        `:''}
 
-            ${compsSection}
-          ` : ''}
+        <div class="divider"></div>
+        <div>
+          <h3 style="font-weight:600;font-size:12px;color:var(--text2);margin-bottom:6px;text-transform:uppercase;letter-spacing:.4px;">My Notes</h3>
+          <textarea id="item-note" style="width:100%;min-height:68px;font-size:12.5px;"
+            placeholder="Add notes about this listing...">${note}</textarea>
+        </div>
 
-          <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border2);display:flex;gap:8px;flex-wrap:wrap;">
-            <a href="${item.url}" target="_blank" class="btn btn-secondary" style="font-size:12px;">View on eBay ↗</a>
-            <button class="btn ${S.reviewed[item.id]?'btn-secondary btn-ghost':'btn-green'}" id="btn-mark" style="font-size:12px;">
-              ${S.reviewed[item.id] ? '☑ Reviewed' : '☐ Mark Reviewed'}
-            </button>
-          </div>
+        <div style="margin-top:12px;display:flex;gap:7px;flex-wrap:wrap;align-items:center;">
+          <a href="${item.url}" target="_blank" class="btn btn-secondary" style="font-size:12px;">View on eBay ↗</a>
+          <button class="btn ${S.reviewed[item.id]?'btn-secondary':'btn-green'}" id="btn-mark" style="font-size:12px;">
+            ${S.reviewed[item.id]?'☑ Reviewed — undo':'☐ Mark Reviewed + Next'}
+          </button>
         </div>
       </div>
 
       <!-- Right: Claude panel -->
-      <div style="position:sticky;top:20px;">
-        <div class="card" style="padding:18px;">
-          <h3 style="font-weight:600;font-size:15px;margin-bottom:4px;">💬 Discuss with Claude</h3>
-          <p style="font-size:12px;color:var(--text2);margin-bottom:14px;line-height:1.5;">
-            Copy the details below and paste into your Claude chat. The prompt is pre-filled based on what this listing needs most.
-          </p>
-
-          ${redOrangeCount > 0 ? `<div style="padding:8px 10px;background:rgba(230,51,38,.06);border:1px solid rgba(230,51,38,.2);border-radius:var(--rsm);margin-bottom:12px;font-size:12px;color:var(--red);">
-            ⚠ ${redOrangeCount} key issue${redOrangeCount>1?'s':''} flagged — prompt targets ${redOrangeCount>1?'these':'this'} specifically
-          </div>` : `<div style="padding:8px 10px;background:rgba(40,167,69,.06);border:1px solid rgba(40,167,69,.2);border-radius:var(--rsm);margin-bottom:12px;font-size:12px;color:var(--green);">
-            ✓ Listing looks solid — prompt asks for general improvements
-          </div>`}
-
-          <button class="btn btn-primary" id="btn-copy" style="width:100%;padding:11px;font-size:14px;justify-content:center;">
-            ${S.copied ? '✓ Copied to clipboard!' : '📋 Copy Listing Details'}
+      <div style="position:sticky;top:16px;">
+        <div class="card" style="padding:16px;">
+          <h3 style="font-weight:600;font-size:14px;margin-bottom:4px;">💬 Discuss with Claude</h3>
+          <p style="font-size:11.5px;color:var(--text2);margin-bottom:12px;line-height:1.5;">Copy and paste into your Claude chat. Prompt targets the detected issues.</p>
+          ${redOrangeCount>0
+            ?`<div style="padding:7px 9px;background:rgba(230,51,38,.06);border:1px solid rgba(230,51,38,.18);border-radius:var(--rsm);margin-bottom:10px;font-size:11.5px;color:var(--red);">⚠ ${redOrangeCount} issue${redOrangeCount>1?'s':''} flagged</div>`
+            :`<div style="padding:7px 9px;background:rgba(40,167,69,.06);border:1px solid rgba(40,167,69,.18);border-radius:var(--rsm);margin-bottom:10px;font-size:11.5px;color:var(--green);">✓ Listing looks solid</div>`}
+          <button class="btn btn-primary" id="btn-copy" style="width:100%;padding:10px;font-size:13px;justify-content:center;">
+            ${S.copied?'✓ Copied!':'📋 Copy Listing Details'}
           </button>
-
-          <textarea id="claude-text" readonly style="
-            width:100%;height:200px;margin-top:10px;
-            background:var(--bg);border:1px solid var(--border);
-            border-radius:var(--rsm);padding:10px;
-            font-size:11px;color:var(--text2);resize:none;line-height:1.5;
-          ">${claudeText}</textarea>
-
-          ${det?.daysListed != null && det.daysListed > 30 ? `
-            <div style="margin-top:10px;padding:8px 10px;background:rgba(253,126,20,.06);border-radius:var(--rsm);font-size:12px;color:var(--orange);">
-              📅 ${det.daysListed} days listed — suggest asking about whether to relist vs edit
-            </div>` : ''}
+          <textarea id="claude-text" readonly style="width:100%;height:185px;margin-top:9px;background:var(--bg);border:1px solid var(--border);border-radius:var(--rsm);padding:9px;font-size:11px;color:var(--text2);resize:none;line-height:1.5;">${claudeText}</textarea>
         </div>
       </div>
     </div>
   </div>`;
 }
 
-// ─── Main render ──────────────────────────────────────────────────────────────
+// ─── Render ───────────────────────────────────────────────────────────────────
 function render() {
   const app = document.getElementById('app');
-  if (S.screen === 'loading') app.innerHTML = renderLoading(S.loadingMsg);
-  else if (S.screen === 'login') app.innerHTML = renderLogin();
-  else if (S.screen === 'listings') app.innerHTML = renderListings();
-  else if (S.screen === 'item') app.innerHTML = renderItem();
+  if      (S.screen==='loading')  app.innerHTML = renderLoading(S.loadingMsg);
+  else if (S.screen==='login')    app.innerHTML = renderLogin();
+  else if (S.screen==='listings') app.innerHTML = renderListings();
+  else if (S.screen==='item')     app.innerHTML = renderItem();
   attachEvents();
 }
 
 // ─── Events ───────────────────────────────────────────────────────────────────
-function attachEvents() {
-  document.getElementById('btn-login')?.addEventListener('click', async () => {
-    set({ error: '' });
-    const r = await api('/api/open-login', { method: 'POST' });
-    if (r.error) set({ error: r.error });
-  });
-
-  document.getElementById('btn-check')?.addEventListener('click', async () => {
-    set({ screen: 'loading', loadingMsg: 'Checking eBay connection...' });
-    await api('/api/close-login', { method: 'POST' });
-    await new Promise(r => setTimeout(r, 1000));
-    const status = await api('/api/status');
-    if (status.loggedIn) loadListings();
-    else set({ screen: 'login', error: 'Not logged in yet — please sign in and try again.' });
-  });
-
-  document.getElementById('btn-refresh')?.addEventListener('click', () => {
-    api('/api/cache/clear', { method: 'POST' });
-    loadListings();
-  });
-
-  document.getElementById('btn-logout')?.addEventListener('click', async () => {
-    if (!confirm('Sign out of eBay? You\'ll need to log in again next time.')) return;
-    await api('/api/logout', { method: 'POST' });
-    set({ screen: 'login', listings: [], reviewed: {}, error: '' });
-  });
-
-  document.querySelectorAll('.item-card').forEach(card => {
-    card.addEventListener('click', () => openItem(parseInt(card.dataset.index)));
-  });
-
-  document.getElementById('btn-back')?.addEventListener('click', () =>
-    set({ screen: 'listings', details: null, comps: null }));
-
-  document.getElementById('btn-prev')?.addEventListener('click', () => openItem(S.idx - 1));
-  document.getElementById('btn-next')?.addEventListener('click', () => openItem(S.idx + 1));
-
-  document.getElementById('btn-mark')?.addEventListener('click', () => {
-    const newReviewed = { ...S.reviewed, [S.listings[S.idx].id]: !S.reviewed[S.listings[S.idx].id] };
-    set({ reviewed: newReviewed });
-    api('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reviewed: newReviewed }) });
-  });
-
-  document.getElementById('btn-copy')?.addEventListener('click', () => {
-    navigator.clipboard.writeText(document.getElementById('claude-text').value).then(() => {
-      set({ copied: true });
-      setTimeout(() => set({ copied: false }), 2500);
-    });
-  });
+function saveNote() {
+  const ta = document.getElementById('item-note');
+  if (!ta) return;
+  const id = S.listings[S.idx]?.id;
+  if (!id) return;
+  const newNotes = { ...S.notes, [id]: ta.value };
+  set({ notes: newNotes }, true);
+  api('/api/state', { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ notes: newNotes }) });
 }
 
-// ─── Data loading ─────────────────────────────────────────────────────────────
+function attachEvents() {
+  document.getElementById('btn-login')?.addEventListener('click', async () => {
+    set({ error:'' });
+    const r = await api('/api/open-login', { method:'POST' });
+    if (r.error) set({ error: r.error });
+  });
+  document.getElementById('btn-check')?.addEventListener('click', async () => {
+    set({ screen:'loading', loadingMsg:'Checking eBay connection...' });
+    await api('/api/close-login', { method:'POST' });
+    await new Promise(r=>setTimeout(r,1000));
+    const status = await api('/api/status');
+    if (status.loggedIn) loadListings();
+    else set({ screen:'login', error:'Not logged in yet — please sign in and try again.' });
+  });
+  document.getElementById('btn-refresh')?.addEventListener('click', () => {
+    api('/api/cache/clear', { method:'POST' });
+    loadListings();
+  });
+  document.getElementById('btn-logout')?.addEventListener('click', async () => {
+    if (!confirm('Sign out of eBay?')) return;
+    await api('/api/logout', { method:'POST' });
+    set({ screen:'login', listings:[], reviewed:{}, notes:{}, error:'' });
+  });
+  document.getElementById('sel-filter')?.addEventListener('change', e => set({ filter: e.target.value }));
+  document.getElementById('sel-sort')?.addEventListener('change',   e => set({ sort: e.target.value }));
+  document.querySelectorAll('.item-card').forEach(card =>
+    card.addEventListener('click', () => openItem(parseInt(card.dataset.index))));
+  document.getElementById('btn-back')?.addEventListener('click', () =>
+    set({ screen:'listings', details:null, comps:null }));
+  document.getElementById('btn-prev')?.addEventListener('click', () => openItem(S.idx-1));
+  document.getElementById('btn-next')?.addEventListener('click', () => openItem(S.idx+1));
+  document.getElementById('btn-mark')?.addEventListener('click', () => {
+    const id = S.listings[S.idx].id;
+    const wasReviewed = !!S.reviewed[id];
+    const newReviewed = { ...S.reviewed, [id]: !wasReviewed };
+    set({ reviewed: newReviewed });
+    api('/api/state', { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ reviewed: newReviewed }) });
+    if (!wasReviewed) {
+      const next = nextUnreviewedIdx(S.idx);
+      if (next !== -1) setTimeout(() => openItem(next), 300);
+    }
+  });
+  document.getElementById('btn-copy')?.addEventListener('click', () => {
+    navigator.clipboard.writeText(document.getElementById('claude-text').value).then(() => {
+      set({ copied:true });
+      setTimeout(() => set({ copied:false }), 2500);
+    });
+  });
+  document.getElementById('item-note')?.addEventListener('blur', saveNote);
+  document.addEventListener('keydown', handleKey);
+}
+
+function handleKey(e) {
+  if (['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) return;
+  if (S.screen !== 'item') return;
+  if (e.key==='ArrowLeft'  && S.idx > 0)                    openItem(S.idx-1);
+  if (e.key==='ArrowRight' && S.idx < S.listings.length-1)  openItem(S.idx+1);
+}
+
+// ─── Data ─────────────────────────────────────────────────────────────────────
 async function loadListings() {
-  set({ screen: 'loading', loadingMsg: 'Fetching your active listings...' });
+  set({ screen:'loading', loadingMsg:'Fetching your active listings…' });
   const result = await api('/api/listings');
-  if (result.error === 'not_logged_in') return set({ screen: 'login' });
-  if (result.error) return set({ screen: 'login', error: `Could not load listings: ${result.error}` });
-  if (!Array.isArray(result) || result.length === 0)
-    return set({ screen: 'login', error: 'No active listings found.' });
-  set({ screen: 'listings', listings: result });
+  if (result.error==='not_logged_in') return set({ screen:'login' });
+  if (result.error) return set({ screen:'login', error:`Could not load listings: ${result.error}` });
+  if (!Array.isArray(result)||!result.length) return set({ screen:'login', error:'No active listings found.' });
+  set({ screen:'listings', listings: result });
 }
 
 async function openItem(idx) {
-  set({ screen: 'item', idx, details: null, comps: null, loadingDetails: true, loadingComps: false, copied: false });
+  saveNote();
+  set({ screen:'item', idx, details:null, comps:null, loadingDetails:true, loadingComps:false, copied:false });
   const item = S.listings[idx];
-  if (!item?.id) return set({ loadingDetails: false });
-
+  if (!item?.id) return set({ loadingDetails:false });
   const det = await api(`/api/item/${item.id}`);
-  set({ details: det.error ? null : det, loadingDetails: false, loadingComps: true });
-
-  // Fetch comps in background
-  const title = encodeURIComponent(det?.title || item.title || '');
+  set({ details: det.error?null:det, loadingDetails:false, loadingComps:true });
+  const title = encodeURIComponent(det?.title||item.title||'');
   const comps = await api(`/api/item/${item.id}/comps?title=${title}`);
-  set({ comps: comps.error ? null : comps, loadingComps: false });
+  set({ comps: comps.error?null:comps, loadingComps:false });
 }
 
 // ─── Boot ─────────────────────────────────────────────────────────────────────
 (async () => {
-  // Load persisted reviewed state
   const savedState = await api('/api/state');
   if (savedState.reviewed) set({ reviewed: savedState.reviewed }, true);
-
-  const status = await api('/api/status').catch(() => ({ loggedIn: false }));
+  if (savedState.notes)    set({ notes:    savedState.notes    }, true);
+  const status = await api('/api/status').catch(() => ({ loggedIn:false }));
   if (status.loggedIn) await loadListings();
-  else set({ screen: 'login' });
+  else set({ screen:'login' });
 })();
 </script>
 </body>
