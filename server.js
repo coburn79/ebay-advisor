@@ -2,6 +2,7 @@ const express = require('express');
 const puppeteer = require('puppeteer-core');
 const path = require('path');
 const fs = require('fs');
+const { spawn } = require('child_process');
 
 const app = express();
 const PORT = 3456;
@@ -144,28 +145,26 @@ app.get('/api/status', async (req, res) => {
 
 // ─── Login ────────────────────────────────────────────────────────────────────
 
-let loginBrowser = null;
+// loginProcess is a child_process.ChildProcess (plain Chrome, no Puppeteer)
+let loginProcess = null;
 
 app.post('/api/open-login', async (req, res) => {
   try {
     if (!fs.existsSync(SESSION_DIR)) fs.mkdirSync(SESSION_DIR, { recursive: true });
-    // Must close the headless browser first — both share SESSION_DIR and Chrome
-    // refuses to open the same profile in two processes simultaneously.
-    if (loginBrowser) { try { await loginBrowser.close(); } catch {} loginBrowser = null; }
-    if (browser)      { try { await browser.close();      } catch {} browser = null; mainPage = null; }
+    // Close headless scraper browser — it holds a lock on SESSION_DIR
+    if (browser) { try { await browser.close(); } catch {} browser = null; mainPage = null; }
+    // Kill any previous login Chrome window
+    if (loginProcess) { try { loginProcess.kill('SIGTERM'); } catch {} loginProcess = null; }
     clearSingletonLocks(SESSION_DIR);
-    loginBrowser = await puppeteer.launch({
-      executablePath: CHROME_PATH,
-      userDataDir: SESSION_DIR,
-      headless: false,
-      args: [...LAUNCH_ARGS, '--start-maximized'],
-    });
-    const lp = await loginBrowser.newPage();
-    await applyStealthPatches(lp);
-    // Go to eBay homepage first, then sign-in — direct signin.ebay.com can trigger blocks
-    await lp.goto('https://www.ebay.co.uk/', { waitUntil: 'domcontentloaded', timeout: 15000 });
-    await new Promise(r => setTimeout(r, 1500));
-    await lp.goto('https://signin.ebay.co.uk/signin/', { waitUntil: 'domcontentloaded', timeout: 15000 });
+    // Spawn real Chrome (not Puppeteer) — eBay cannot detect this as automation
+    loginProcess = spawn(CHROME_PATH, [
+      `--user-data-dir=${SESSION_DIR}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-sync',
+      'https://signin.ebay.co.uk/signin/',
+    ], { detached: true, stdio: 'ignore' });
+    loginProcess.unref();
     res.json({ ok: true });
   } catch (e) {
     res.json({ ok: false, error: e.message });
@@ -174,8 +173,8 @@ app.post('/api/open-login', async (req, res) => {
 
 app.post('/api/close-login', async (req, res) => {
   try {
-    if (loginBrowser) { await loginBrowser.close(); loginBrowser = null; }
-    if (browser) { await browser.close(); browser = null; mainPage = null; }
+    if (loginProcess) { try { loginProcess.kill('SIGTERM'); } catch {} loginProcess = null; }
+    clearSingletonLocks(SESSION_DIR);
   } catch {}
   res.json({ ok: true });
 });
@@ -448,7 +447,7 @@ app.post('/api/cache/clear', (req, res) => {
 app.listen(PORT, () => console.log(`eBay Advisor running at http://localhost:${PORT}`));
 
 async function gracefulShutdown() {
-  try { if (loginBrowser) await loginBrowser.close(); } catch {}
+  try { if (loginProcess) loginProcess.kill('SIGTERM'); } catch {}
   try { if (browser) await browser.close(); } catch {}
   process.exit(0);
 }
