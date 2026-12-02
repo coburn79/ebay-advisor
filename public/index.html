@@ -60,7 +60,7 @@ const S = {
   idx: 0,
   details: null, comps: null,
   loadingDetails: false, loadingComps: false,
-  error: '', copied: false,
+  error: '', copied: false, cdpConnected: false,
   reviewed: {}, notes: {},
   filter: 'all',   // 'all' | 'issues' | 'unreviewed'
   sort: 'default', // 'default' | 'issues' | 'price'
@@ -193,6 +193,22 @@ function renderLoading(msg) {
 }
 
 function renderLogin() {
+  const err = S.error ? `<div style="padding:12px 14px;background:#fff0f0;border:1px solid #ffd0d0;border-radius:var(--rsm);color:var(--red);margin-bottom:16px;font-size:13px;text-align:left;">${S.error}</div>` : '';
+  if (!S.cdpConnected) {
+    return `<div style="display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;">
+    <div class="card fade-in" style="max-width:440px;width:100%;text-align:center;padding:40px 36px;">
+      <div style="font-size:52px;margin-bottom:16px;">🏷️</div>
+      <h1 style="font-size:24px;font-weight:700;margin-bottom:8px;">eBay Advisor</h1>
+      <p style="color:var(--text2);line-height:1.6;margin-bottom:28px;">
+        One-time setup: Chrome needs to restart with the advisor connection enabled.<br>
+        <strong>Your tabs will be restored.</strong>
+      </p>
+      ${err}
+      <button class="btn btn-blue" id="btn-connect-chrome" style="width:100%;padding:13px;font-size:15px;justify-content:center;">🔗 Connect Chrome</button>
+      <p style="font-size:12px;color:var(--text3);margin-top:20px;line-height:1.5;">Chrome will briefly restart and restore your session.<br>You only need to do this once per Chrome restart.</p>
+    </div>
+  </div>`;
+  }
   return `<div style="display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;">
     <div class="card fade-in" style="max-width:440px;width:100%;text-align:center;padding:40px 36px;">
       <div style="font-size:52px;margin-bottom:16px;">🏷️</div>
@@ -200,10 +216,10 @@ function renderLogin() {
       <p style="color:var(--text2);line-height:1.6;margin-bottom:28px;">
         Sign in to your eBay account to get started.<br>Your session is saved — you only do this once.
       </p>
-      ${S.error?`<div style="padding:12px 14px;background:#fff0f0;border:1px solid #ffd0d0;border-radius:var(--rsm);color:var(--red);margin-bottom:16px;font-size:13px;text-align:left;">${S.error}</div>`:''}
+      ${err}
       <button class="btn btn-blue" id="btn-login" style="width:100%;padding:13px;font-size:15px;justify-content:center;">🔓 Sign in to eBay</button>
       <button class="btn btn-secondary" id="btn-check" style="width:100%;padding:11px;margin-top:10px;justify-content:center;">✓ Done — check connection</button>
-      <p style="font-size:12px;color:var(--text3);margin-top:20px;line-height:1.5;">A Chrome window will open for eBay login.<br>Sign in, then click the button above.</p>
+      <p style="font-size:12px;color:var(--text3);margin-top:20px;line-height:1.5;">A new tab opens in this Chrome window for eBay login.<br>Sign in, then click the button above.</p>
     </div>
   </div>`;
 }
@@ -448,6 +464,18 @@ function saveNote() {
 }
 
 function attachEvents() {
+  document.getElementById('btn-connect-chrome')?.addEventListener('click', async () => {
+    set({ error:'' });
+    const btn = document.getElementById('btn-connect-chrome');
+    if (btn) { btn.disabled = true; btn.textContent = 'Connecting…'; }
+    const r = await api('/api/connect-chrome', { method:'POST' });
+    if (r.ok) {
+      set({ cdpConnected: true, error:'' });
+    } else {
+      set({ error: r.error || 'Could not connect to Chrome. Try again.' });
+      if (btn) { btn.disabled = false; btn.textContent = '🔗 Connect Chrome'; }
+    }
+  });
   document.getElementById('btn-login')?.addEventListener('click', async () => {
     set({ error:'' });
     const r = await api('/api/open-login', { method:'POST' });
@@ -534,9 +562,9 @@ async function openItem(idx) {
   const savedState = await api('/api/state');
   if (savedState.reviewed) set({ reviewed: savedState.reviewed }, true);
   if (savedState.notes)    set({ notes:    savedState.notes    }, true);
-  const status = await api('/api/status').catch(() => ({ loggedIn:false }));
+  const status = await api('/api/status').catch(() => ({ loggedIn:false, cdpConnected:false }));
   if (status.loggedIn) await loadListings();
-  else set({ screen:'login' });
+  else set({ screen:'login', cdpConnected: !!status.cdpConnected });
 })();
 </script>
 </body>

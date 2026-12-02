@@ -4,61 +4,83 @@ const StealthPlugin = require('puppeteer-extra-plugin-stealth');
 puppeteer.use(StealthPlugin());
 const path = require('path');
 const fs = require('fs');
+const http = require('http');
 const { spawn, execSync } = require('child_process');
 
 const app = express();
 const PORT = 3456;
-const SESSION_DIR = path.join(__dirname, '.ebay-session');
+const COOKIES_FILE = path.join(__dirname, '.ebay-cookies.json');
 const STATE_FILE = path.join(__dirname, '.ebay-state.json');
 const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const CACHE_TTL_MS = 30 * 60 * 1000; // 30 min
+const CACHE_TTL_MS = 30 * 60 * 1000;
+const CDP_URL = 'http://localhost:9222';
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-let browser = null;
+let browser = null;     // headless scraper (puppeteer-extra with stealth)
 let mainPage = null;
-const itemCache = new Map();   // id -> { data, fetchedAt }
-const compsCache = new Map();  // id -> { data, fetchedAt }
+let userChrome = null;  // connected to user's real Chrome via CDP
+let loginPage = null;   // the tab we opened for eBay login
 
-// ─── State (reviewed flags + notes) ──────────────────────────────────────────
+const itemCache = new Map();
+const compsCache = new Map();
+
+// ─── State ────────────────────────────────────────────────────────────────────
 
 function loadState() {
   try { return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); }
   catch { return { reviewed: {}, notes: {} }; }
 }
-function saveState(s) {
-  fs.writeFileSync(STATE_FILE, JSON.stringify(s, null, 2));
-}
+function saveState(s) { fs.writeFileSync(STATE_FILE, JSON.stringify(s, null, 2)); }
 
 app.get('/api/state', (req, res) => res.json(loadState()));
 app.post('/api/state', (req, res) => {
-  const current = loadState();
-  const updated = { ...current, ...req.body };
-  saveState(updated);
+  saveState({ ...loadState(), ...req.body });
   res.json({ ok: true });
 });
 
-// ─── Browser helpers ──────────────────────────────────────────────────────────
+// ─── Cookie persistence ───────────────────────────────────────────────────────
 
-function clearSingletonLocks(dir) {
-  ['SingletonLock', 'SingletonSocket', 'SingletonCookie'].forEach(f => {
-    try { fs.unlinkSync(path.join(dir, f)); } catch {}
+function loadSavedCookies() {
+  try { return JSON.parse(fs.readFileSync(COOKIES_FILE, 'utf8')); }
+  catch { return []; }
+}
+function saveCookies(cookies) {
+  fs.writeFileSync(COOKIES_FILE, JSON.stringify(cookies, null, 2));
+}
+
+// ─── CDP helpers ──────────────────────────────────────────────────────────────
+
+function isCdpAvailable() {
+  return new Promise(resolve => {
+    http.get(`${CDP_URL}/json/version`, res => {
+      let body = '';
+      res.on('data', d => { body += d; });
+      res.on('end', () => resolve(res.statusCode === 200));
+    }).on('error', () => resolve(false));
   });
 }
 
+async function connectUserChrome() {
+  if (userChrome && userChrome.isConnected()) return userChrome;
+  if (!(await isCdpAvailable()))
+    throw new Error('Chrome not running with remote debugging. Click "Connect Chrome" first.');
+  userChrome = await puppeteer.connect({ browserURL: CDP_URL, defaultViewport: null });
+  userChrome.on('disconnected', () => { userChrome = null; });
+  return userChrome;
+}
+
+// ─── Headless scraper browser ─────────────────────────────────────────────────
+
 const LAUNCH_ARGS = [
   '--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage',
-  '--use-mock-keychain',  // Consistent cookie encryption between login Chrome and Puppeteer
 ];
 
 async function getBrowser() {
   if (browser && browser.isConnected()) return browser;
-  if (!fs.existsSync(SESSION_DIR)) fs.mkdirSync(SESSION_DIR, { recursive: true });
-  clearSingletonLocks(SESSION_DIR);
   browser = await puppeteer.launch({
     executablePath: CHROME_PATH,
-    userDataDir: SESSION_DIR,
     headless: true,
     args: LAUNCH_ARGS,
   });
@@ -72,6 +94,8 @@ async function getPage() {
     mainPage = await b.newPage();
     await mainPage.setViewport({ width: 1280, height: 900 });
     await mainPage.setExtraHTTPHeaders({ 'Accept-Language': 'en-GB,en;q=0.9' });
+    const cookies = loadSavedCookies();
+    if (cookies.length > 0) await mainPage.setCookie(...cookies);
   }
   return mainPage;
 }
@@ -80,108 +104,153 @@ function isCacheValid(entry) {
   return entry && (Date.now() - entry.fetchedAt) < CACHE_TTL_MS;
 }
 
-// ─── Debug ───────────────────────────────────────────────────────────────────
+// ─── Connect Chrome ───────────────────────────────────────────────────────────
+
+app.post('/api/connect-chrome', async (req, res) => {
+  // If CDP already up, just connect (Chrome already running with debugging)
+  if (await isCdpAvailable()) {
+    try {
+      userChrome = await puppeteer.connect({ browserURL: CDP_URL, defaultViewport: null });
+      userChrome.on('disconnected', () => { userChrome = null; });
+      return res.json({ ok: true, wasRunning: true });
+    } catch {}
+  }
+
+  // Quit Chrome gracefully so it saves the session for restore
+  try { execSync('osascript -e \'tell application "Google Chrome" to quit\'', { stdio: 'ignore' }); } catch {}
+  await new Promise(r => setTimeout(r, 2500));
+
+  // Relaunch with remote debugging + restore previous session
+  spawn(CHROME_PATH, [
+    '--remote-debugging-port=9222',
+    '--restore-last-session',
+    `http://localhost:${PORT}`,
+  ], { detached: true, stdio: 'ignore' }).unref();
+
+  // Wait up to 15s for CDP
+  for (let i = 0; i < 30; i++) {
+    await new Promise(r => setTimeout(r, 500));
+    if (await isCdpAvailable()) {
+      try {
+        userChrome = await puppeteer.connect({ browserURL: CDP_URL, defaultViewport: null });
+        userChrome.on('disconnected', () => { userChrome = null; });
+        return res.json({ ok: true, wasRunning: false });
+      } catch {}
+    }
+  }
+  res.json({ ok: false, error: 'Chrome did not start in time — try again.' });
+});
+
+// ─── Debug ────────────────────────────────────────────────────────────────────
 
 app.get('/api/debug', async (req, res) => {
-  const { execSync } = require('child_process');
-  const sessionExists = fs.existsSync(SESSION_DIR);
-  const sessionFiles = sessionExists ? fs.readdirSync(SESSION_DIR).slice(0, 20) : [];
-  const cookieFile = path.join(SESSION_DIR, 'Default', 'Cookies');
-  const cookieExists = fs.existsSync(cookieFile);
+  const cdpAvailable = await isCdpAvailable();
+  const cookies = loadSavedCookies();
   let chromeProcs = '';
   try { chromeProcs = execSync('pgrep -la Chrome 2>/dev/null || true').toString().trim(); } catch {}
-  let locks = '';
-  try { locks = execSync(`find "${SESSION_DIR}" -name "SingletonLock" -o -name "SingletonSocket" 2>/dev/null || true`).toString().trim(); } catch {}
-  res.json({ sessionExists, sessionFiles, cookieExists, chromeProcs, locks, browserConnected: !!(browser && browser.isConnected()) });
+  res.json({
+    cdpAvailable,
+    chromeConnected: !!(userChrome && userChrome.isConnected()),
+    browserConnected: !!(browser && browser.isConnected()),
+    cookieCount: cookies.length,
+    hasSCookie: cookies.some(c => c.name === 's'),
+    chromeProcs,
+  });
 });
 
 // ─── Status ───────────────────────────────────────────────────────────────────
 
 app.get('/api/status', async (req, res) => {
+  const cdpAvailable = await isCdpAvailable();
+  const cdpConnected = cdpAvailable && !!(userChrome && userChrome.isConnected());
   try {
-    // Always launch a fresh browser for status check so it re-reads cookies from disk
+    // Fresh page so latest cookies are injected
     if (browser) { try { await browser.close(); } catch {} browser = null; mainPage = null; }
     const p = await getPage();
-    // Check what eBay cookies Puppeteer actually loaded from the profile
-    const cookies = await p.cookies('https://www.ebay.co.uk');
-    const hasSCookie = cookies.some(c => c.name === 's' && c.domain?.includes('ebay'));
     await p.goto('https://www.ebay.co.uk/sh/lst/active', { waitUntil: 'domcontentloaded', timeout: 15000 });
     await new Promise(r => setTimeout(r, 2000));
     const url = p.url();
-    res.json({ loggedIn: !url.includes('signin') && !url.includes('login'), url, hasSCookie, cookieCount: cookies.length });
+    const cookies = loadSavedCookies();
+    res.json({
+      loggedIn: !url.includes('signin') && !url.includes('login'),
+      cdpConnected,
+      cdpAvailable,
+      url,
+      cookieCount: cookies.length,
+      hasSCookie: cookies.some(c => c.name === 's'),
+    });
   } catch (e) {
-    res.json({ loggedIn: false, error: e.message });
+    res.json({ loggedIn: false, cdpConnected, cdpAvailable, error: e.message });
   }
 });
 
 // ─── Login ────────────────────────────────────────────────────────────────────
 
-// loginProcess is a child_process.ChildProcess (plain Chrome, no Puppeteer)
-let loginProcess = null;
-
 app.post('/api/open-login', async (req, res) => {
   try {
-    if (!fs.existsSync(SESSION_DIR)) fs.mkdirSync(SESSION_DIR, { recursive: true });
-    // Close headless scraper browser — it holds a lock on SESSION_DIR
-    if (browser) { try { await browser.close(); } catch {} browser = null; mainPage = null; }
-    // Kill any previous login Chrome window (and all its helpers)
-    killLoginChrome();
-    clearSingletonLocks(SESSION_DIR);
-    // Spawn real Chrome (not Puppeteer) — eBay cannot detect this as automation
-    loginProcess = spawn(CHROME_PATH, [
-      `--user-data-dir=${SESSION_DIR}`,
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-sync',
-      '--use-mock-keychain',  // Must match Puppeteer so cookies are readable after login
-      'https://signin.ebay.co.uk/signin/',
-    ], { detached: true, stdio: 'ignore' });
-    loginProcess.unref();
+    const chrome = await connectUserChrome();
+    // Close any previous login tab
+    if (loginPage && !loginPage.isClosed()) { try { await loginPage.close(); } catch {} }
+    loginPage = await chrome.newPage();
+    await loginPage.goto('https://signin.ebay.co.uk/signin/', { waitUntil: 'domcontentloaded', timeout: 15000 });
     res.json({ ok: true });
   } catch (e) {
     res.json({ ok: false, error: e.message });
   }
 });
 
-function killLoginChrome() {
-  if (loginProcess) {
-    // Kill the entire process group (negative PID) — Chrome spawns helpers that inherit the PGID.
-    // detached:true makes the spawned process a process group leader, so -pid kills all helpers too.
-    try { process.kill(-loginProcess.pid, 'SIGTERM'); } catch {}
-    loginProcess = null;
-  }
-  // Fallback: pkill by arg in case process group kill missed anything
-  try { execSync(`pkill -f "user-data-dir=${SESSION_DIR}"`, { stdio: 'ignore' }); } catch {}
-}
-
 app.post('/api/close-login', async (req, res) => {
   try {
-    killLoginChrome();
-    // Poll until all Chrome processes using our profile are gone (up to 8s)
-    const deadline = Date.now() + 8000;
-    while (Date.now() < deadline) {
-      await new Promise(r => setTimeout(r, 400));
+    const chrome = await connectUserChrome();
+    const pages = await chrome.pages();
+
+    // Extract eBay cookies from every eBay tab (CDP returns decrypted values)
+    const seen = new Set();
+    const cookies = [];
+    for (const page of pages) {
       try {
-        execSync(`pgrep -f "user-data-dir=${SESSION_DIR}"`, { stdio: 'ignore' });
-      } catch {
-        break; // pgrep exits non-zero when no matching processes — we're clear
-      }
+        const url = page.url();
+        if (!url.includes('ebay.')) continue;
+        const pageCookies = await page.cookies();
+        for (const c of pageCookies) {
+          if (!c.domain?.includes('ebay')) continue;
+          const key = `${c.name}:${c.domain}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          cookies.push(c);
+        }
+      } catch {}
     }
-    clearSingletonLocks(SESSION_DIR);
-  } catch {}
-  res.json({ ok: true });
+
+    if (cookies.length > 0) saveCookies(cookies);
+
+    // Close login tab
+    if (loginPage && !loginPage.isClosed()) {
+      try { await loginPage.close(); } catch {}
+      loginPage = null;
+    }
+
+    // Reset headless browser so it re-injects latest cookies on next getPage()
+    if (browser) { try { await browser.close(); } catch {} browser = null; mainPage = null; }
+
+    res.json({ ok: true, cookieCount: cookies.length });
+  } catch (e) {
+    // Even on error, close login tab if we can
+    if (loginPage && !loginPage.isClosed()) { try { await loginPage.close(); } catch {} loginPage = null; }
+    if (browser) { try { await browser.close(); } catch {} browser = null; mainPage = null; }
+    res.json({ ok: false, error: e.message });
+  }
 });
 
 app.post('/api/logout', async (req, res) => {
   try {
-    killLoginChrome();
     if (browser) { await browser.close(); browser = null; mainPage = null; }
-    fs.rmSync(SESSION_DIR, { recursive: true, force: true });
+    try { fs.unlinkSync(COOKIES_FILE); } catch {}
   } catch {}
   res.json({ ok: true });
 });
 
-// ─── Listings (with pagination) ───────────────────────────────────────────────
+// ─── Listings ─────────────────────────────────────────────────────────────────
 
 function scrapeListingRows() {
   if (location.href.includes('signin') || location.href.includes('login'))
@@ -234,7 +303,6 @@ function scrapeListingRows() {
     });
   }
 
-  // Check for next page button
   const nextBtn = document.querySelector(
     'a[aria-label="Next page"], button[aria-label="Next page"], [class*="pagination"] a[rel="next"], [data-testid="pagination-next"]'
   );
@@ -253,14 +321,11 @@ app.get('/api/listings', async (req, res) => {
     const allItems = [];
     let pageNum = 1;
 
-    while (pageNum <= 10) { // cap at 10 pages (250 items)
+    while (pageNum <= 10) {
       const result = await p.evaluate(scrapeListingRows);
-
       if (result.error) return res.json(result);
       allItems.push(...result.items);
-
       if (!result.hasNext || !result.nextUrl) break;
-
       pageNum++;
       await p.goto(result.nextUrl, { waitUntil: 'networkidle2', timeout: 20000 });
       await new Promise(r => setTimeout(r, 2000));
@@ -313,7 +378,6 @@ app.get('/api/item/:id', async (req, res) => {
         });
       }
 
-      // Photos — unique ebayimg URLs
       const photoSrcs = Array.from(new Set(
         Array.from(document.querySelectorAll('img[src*="ebayimg.com"]'))
           .map(i => i.src)
@@ -333,7 +397,6 @@ app.get('/api/item/:id', async (req, res) => {
         .map(a => a.textContent.trim()).filter(Boolean);
       const category = cats.slice(-2).join(' > ');
 
-      // Listed date
       let listedDate = '';
       const allText = document.body.innerText;
       const listedMatch = allText.match(/Listed\s+on\s+([\w\s,]+\d{4})/i) ||
@@ -343,7 +406,6 @@ app.get('/api/item/:id', async (req, res) => {
       const sold = get('[class*="d-quantity__sold"]') || get('.sold-quantity');
       const watchers = get('[class*="watch"] .ux-textspans--BOLD') || '';
 
-      // Calculate days listed
       let daysListed = null;
       if (listedDate) {
         const d = new Date(listedDate);
@@ -367,7 +429,6 @@ app.get('/api/item/:id/comps', async (req, res) => {
   const { id } = req.params;
   if (isCacheValid(compsCache.get(id))) return res.json(compsCache.get(id).data);
 
-  // Need item title to search comps
   const cached = itemCache.get(id);
   const title = cached?.data?.title || req.query.title || '';
   if (!title) return res.json({ error: 'no_title' });
@@ -378,9 +439,9 @@ app.get('/api/item/:id/comps', async (req, res) => {
     await p.setUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
 
     const words = title.split(/\s+/).filter(w => w.length > 2);
-    let data = [], usedKeywords = '', attempts = [6, 4, 3];
+    let data = [], usedKeywords = '';
 
-    for (const count of attempts) {
+    for (const count of [6, 4, 3]) {
       usedKeywords = words.slice(0, count).join(' ');
       await p.goto(
         `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(usedKeywords)}&LH_Sold=1&LH_Complete=1&_sop=13&_ipg=20`,
@@ -403,7 +464,7 @@ app.get('/api/item/:id/comps', async (req, res) => {
         return results;
       });
 
-      if (data.length >= 3) break; // enough results, stop narrowing
+      if (data.length >= 3) break;
     }
 
     await p.close();
@@ -417,9 +478,8 @@ app.get('/api/item/:id/comps', async (req, res) => {
       median: prices[Math.floor(prices.length / 2)]
     } : null;
 
-    const broadened = words.length > usedKeywords.split(' ').length;
     const result = { items: data.slice(0, 8), stats, searchKeywords: usedKeywords,
-                     broadened, noResults: data.length === 0 };
+                     broadened: words.length > usedKeywords.split(' ').length, noResults: data.length === 0 };
     compsCache.set(id, { data: result, fetchedAt: Date.now() });
     res.json(result);
   } catch (e) {
@@ -437,10 +497,20 @@ app.post('/api/cache/clear', (req, res) => {
 
 // ─── Start ────────────────────────────────────────────────────────────────────
 
-app.listen(PORT, () => console.log(`eBay Advisor running at http://localhost:${PORT}`));
+app.listen(PORT, async () => {
+  console.log(`eBay Advisor v3.2.0 running at http://localhost:${PORT}`);
+  // Try to silently connect to Chrome if it's already running with remote debugging
+  try {
+    if (await isCdpAvailable()) {
+      userChrome = await puppeteer.connect({ browserURL: CDP_URL, defaultViewport: null });
+      userChrome.on('disconnected', () => { userChrome = null; });
+      console.log('Auto-connected to Chrome via remote debugging');
+    }
+  } catch {}
+});
 
 async function gracefulShutdown() {
-  try { killLoginChrome(); } catch {}
+  try { if (userChrome) userChrome.disconnect(); } catch {}
   try { if (browser) await browser.close(); } catch {}
   process.exit(0);
 }
