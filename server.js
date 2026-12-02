@@ -1,5 +1,7 @@
 const express = require('express');
-const puppeteer = require('puppeteer-core');
+const puppeteer = require('puppeteer-extra');
+const StealthPlugin = require('puppeteer-extra-plugin-stealth');
+puppeteer.use(StealthPlugin());
 const path = require('path');
 const fs = require('fs');
 const { spawn, execSync } = require('child_process');
@@ -45,61 +47,9 @@ function clearSingletonLocks(dir) {
   });
 }
 
-// Patches applied to every new page to mask automation signals
-async function applyStealthPatches(page) {
-  await page.evaluateOnNewDocument(() => {
-    // Hide webdriver flag
-    Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-
-    // Realistic plugins list
-    Object.defineProperty(navigator, 'plugins', {
-      get: () => {
-        const arr = [
-          { name: 'Chrome PDF Plugin', filename: 'internal-pdf-viewer', description: 'Portable Document Format' },
-          { name: 'Chrome PDF Viewer', filename: 'mhjfbmdgcfjbbpaeojofohoefgiehjai', description: '' },
-          { name: 'Native Client', filename: 'internal-nacl-plugin', description: '' },
-        ];
-        arr.__proto__ = PluginArray.prototype;
-        return arr;
-      }
-    });
-
-    // Realistic languages
-    Object.defineProperty(navigator, 'languages', { get: () => ['en-GB', 'en'] });
-
-    // Add window.chrome object expected by sites
-    if (!window.chrome) {
-      window.chrome = { runtime: {}, loadTimes: () => {}, csi: () => {}, app: {} };
-    }
-
-    // Permissions API — mask automation
-    const originalQuery = window.navigator.permissions?.query?.bind(navigator.permissions);
-    if (originalQuery) {
-      navigator.permissions.query = (parameters) =>
-        parameters.name === 'notifications'
-          ? Promise.resolve({ state: Notification.permission })
-          : originalQuery(parameters);
-    }
-
-    // Realistic screen/hardware values
-    Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });
-    Object.defineProperty(navigator, 'deviceMemory',        { get: () => 8 });
-    Object.defineProperty(navigator, 'platform',            { get: () => 'MacIntel' });
-  });
-
-  await page.setUserAgent(
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'
-  );
-  await page.setExtraHTTPHeaders({ 'Accept-Language': 'en-GB,en;q=0.9' });
-}
-
 const LAUNCH_ARGS = [
   '--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage',
-  '--disable-blink-features=AutomationControlled',
-  '--disable-features=IsolateOrigins,site-per-process',
-  '--flag-switches-begin', '--disable-site-isolation-trials', '--flag-switches-end',
-  '--excludeSwitches=enable-automation',
-  '--use-mock-keychain',  // Avoid macOS Keychain for cookie encryption so Puppeteer can read them
+  '--use-mock-keychain',  // Consistent cookie encryption between login Chrome and Puppeteer
 ];
 
 async function getBrowser() {
@@ -109,8 +59,8 @@ async function getBrowser() {
   browser = await puppeteer.launch({
     executablePath: CHROME_PATH,
     userDataDir: SESSION_DIR,
-    headless: false,  // Non-headless avoids eBay bot/CAPTCHA detection
-    args: [...LAUNCH_ARGS, '--window-position=5000,5000'],  // Off-screen, not visible to user
+    headless: true,
+    args: LAUNCH_ARGS,
   });
   browser.on('disconnected', () => { browser = null; mainPage = null; });
   return browser;
@@ -121,7 +71,7 @@ async function getPage() {
   if (!mainPage || mainPage.isClosed()) {
     mainPage = await b.newPage();
     await mainPage.setViewport({ width: 1280, height: 900 });
-    await applyStealthPatches(mainPage);
+    await mainPage.setExtraHTTPHeaders({ 'Accept-Language': 'en-GB,en;q=0.9' });
   }
   return mainPage;
 }
@@ -149,11 +99,16 @@ app.get('/api/debug', async (req, res) => {
 
 app.get('/api/status', async (req, res) => {
   try {
+    // Always launch a fresh browser for status check so it re-reads cookies from disk
+    if (browser) { try { await browser.close(); } catch {} browser = null; mainPage = null; }
     const p = await getPage();
+    // Check what eBay cookies Puppeteer actually loaded from the profile
+    const cookies = await p.cookies('https://www.ebay.co.uk');
+    const hasSCookie = cookies.some(c => c.name === 's' && c.domain?.includes('ebay'));
     await p.goto('https://www.ebay.co.uk/sh/lst/active', { waitUntil: 'domcontentloaded', timeout: 15000 });
     await new Promise(r => setTimeout(r, 2000));
     const url = p.url();
-    res.json({ loggedIn: !url.includes('signin') && !url.includes('login'), url });
+    res.json({ loggedIn: !url.includes('signin') && !url.includes('login'), url, hasSCookie, cookieCount: cookies.length });
   } catch (e) {
     res.json({ loggedIn: false, error: e.message });
   }
@@ -202,8 +157,16 @@ function killLoginChrome() {
 app.post('/api/close-login', async (req, res) => {
   try {
     killLoginChrome();
-    // Wait for Chrome helpers to fully release the profile lock
-    await new Promise(r => setTimeout(r, 2500));
+    // Poll until all Chrome processes using our profile are gone (up to 8s)
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 400));
+      try {
+        execSync(`pgrep -f "user-data-dir=${SESSION_DIR}"`, { stdio: 'ignore' });
+      } catch {
+        break; // pgrep exits non-zero when no matching processes — we're clear
+      }
+    }
     clearSingletonLocks(SESSION_DIR);
   } catch {}
   res.json({ ok: true });
