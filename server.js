@@ -88,7 +88,7 @@ async function applyStealthPatches(page) {
   });
 
   await page.setUserAgent(
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'
   );
   await page.setExtraHTTPHeaders({ 'Accept-Language': 'en-GB,en;q=0.9' });
 }
@@ -99,6 +99,7 @@ const LAUNCH_ARGS = [
   '--disable-features=IsolateOrigins,site-per-process',
   '--flag-switches-begin', '--disable-site-isolation-trials', '--flag-switches-end',
   '--excludeSwitches=enable-automation',
+  '--use-mock-keychain',  // Avoid macOS Keychain for cookie encryption so Puppeteer can read them
 ];
 
 async function getBrowser() {
@@ -108,8 +109,8 @@ async function getBrowser() {
   browser = await puppeteer.launch({
     executablePath: CHROME_PATH,
     userDataDir: SESSION_DIR,
-    headless: true,
-    args: LAUNCH_ARGS,
+    headless: false,  // Non-headless avoids eBay bot/CAPTCHA detection
+    args: [...LAUNCH_ARGS, '--window-position=5000,5000'],  // Off-screen, not visible to user
   });
   browser.on('disconnected', () => { browser = null; mainPage = null; });
   return browser;
@@ -129,12 +130,27 @@ function isCacheValid(entry) {
   return entry && (Date.now() - entry.fetchedAt) < CACHE_TTL_MS;
 }
 
+// ─── Debug ───────────────────────────────────────────────────────────────────
+
+app.get('/api/debug', async (req, res) => {
+  const { execSync } = require('child_process');
+  const sessionExists = fs.existsSync(SESSION_DIR);
+  const sessionFiles = sessionExists ? fs.readdirSync(SESSION_DIR).slice(0, 20) : [];
+  const cookieFile = path.join(SESSION_DIR, 'Default', 'Cookies');
+  const cookieExists = fs.existsSync(cookieFile);
+  let chromeProcs = '';
+  try { chromeProcs = execSync('pgrep -la Chrome 2>/dev/null || true').toString().trim(); } catch {}
+  let locks = '';
+  try { locks = execSync(`find "${SESSION_DIR}" -name "SingletonLock" -o -name "SingletonSocket" 2>/dev/null || true`).toString().trim(); } catch {}
+  res.json({ sessionExists, sessionFiles, cookieExists, chromeProcs, locks, browserConnected: !!(browser && browser.isConnected()) });
+});
+
 // ─── Status ───────────────────────────────────────────────────────────────────
 
 app.get('/api/status', async (req, res) => {
   try {
     const p = await getPage();
-    await p.goto('https://www.ebay.com/sh/lst/active', { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await p.goto('https://www.ebay.co.uk/sh/lst/active', { waitUntil: 'domcontentloaded', timeout: 15000 });
     await new Promise(r => setTimeout(r, 2000));
     const url = p.url();
     res.json({ loggedIn: !url.includes('signin') && !url.includes('login'), url });
@@ -153,8 +169,8 @@ app.post('/api/open-login', async (req, res) => {
     if (!fs.existsSync(SESSION_DIR)) fs.mkdirSync(SESSION_DIR, { recursive: true });
     // Close headless scraper browser — it holds a lock on SESSION_DIR
     if (browser) { try { await browser.close(); } catch {} browser = null; mainPage = null; }
-    // Kill any previous login Chrome window
-    if (loginProcess) { try { loginProcess.kill('SIGTERM'); } catch {} loginProcess = null; }
+    // Kill any previous login Chrome window (and all its helpers)
+    killLoginChrome();
     clearSingletonLocks(SESSION_DIR);
     // Spawn real Chrome (not Puppeteer) — eBay cannot detect this as automation
     loginProcess = spawn(CHROME_PATH, [
@@ -162,6 +178,7 @@ app.post('/api/open-login', async (req, res) => {
       '--no-first-run',
       '--no-default-browser-check',
       '--disable-sync',
+      '--use-mock-keychain',  // Must match Puppeteer so cookies are readable after login
       'https://signin.ebay.co.uk/signin/',
     ], { detached: true, stdio: 'ignore' });
     loginProcess.unref();
@@ -172,10 +189,14 @@ app.post('/api/open-login', async (req, res) => {
 });
 
 function killLoginChrome() {
-  // Kill ALL Chrome processes using our session dir — macOS Chrome spawns helpers
-  // so just killing the initial PID misses the ones holding the profile lock.
+  if (loginProcess) {
+    // Kill the entire process group (negative PID) — Chrome spawns helpers that inherit the PGID.
+    // detached:true makes the spawned process a process group leader, so -pid kills all helpers too.
+    try { process.kill(-loginProcess.pid, 'SIGTERM'); } catch {}
+    loginProcess = null;
+  }
+  // Fallback: pkill by arg in case process group kill missed anything
   try { execSync(`pkill -f "user-data-dir=${SESSION_DIR}"`, { stdio: 'ignore' }); } catch {}
-  loginProcess = null;
 }
 
 app.post('/api/close-login', async (req, res) => {
@@ -263,7 +284,7 @@ function scrapeListingRows() {
 app.get('/api/listings', async (req, res) => {
   try {
     const p = await getPage();
-    await p.goto('https://www.ebay.com/sh/lst/active', { waitUntil: 'networkidle2', timeout: 20000 });
+    await p.goto('https://www.ebay.co.uk/sh/lst/active', { waitUntil: 'networkidle2', timeout: 20000 });
     await new Promise(r => setTimeout(r, 3000));
 
     const allItems = [];
@@ -296,7 +317,7 @@ app.get('/api/item/:id', async (req, res) => {
 
   try {
     const p = await getPage();
-    await p.goto(`https://www.ebay.com/itm/${id}`, { waitUntil: 'networkidle2', timeout: 20000 });
+    await p.goto(`https://www.ebay.co.uk/itm/${id}`, { waitUntil: 'networkidle2', timeout: 20000 });
     await new Promise(r => setTimeout(r, 2000));
 
     const data = await p.evaluate(() => {
